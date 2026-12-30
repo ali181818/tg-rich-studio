@@ -19,45 +19,6 @@ import {
   triggerHaptic,
 } from './telegram';
 
-const FALLBACK_MODELS: ModelItem[] = [
-  {
-    key: 'gemma4',
-    id: '@cf/google/gemma-4-26b-a4b-it',
-    name: 'Gemma 4 26B MoE',
-    tier: 'Balanced',
-    description: 'Default balanced MoE model',
-    neuronsPerMillionInput: 9_091,
-    neuronsPerMillionOutput: 27_273,
-  },
-  {
-    key: 'llama32',
-    id: '@cf/meta/llama-3.2-3b-instruct',
-    name: 'Llama 3.2 3B',
-    tier: 'Fast',
-    description: 'Ultra-fast lightweight model',
-    neuronsPerMillionInput: 4_625,
-    neuronsPerMillionOutput: 30_475,
-  },
-  {
-    key: 'gemma3',
-    id: '@cf/google/gemma-3-12b-it',
-    name: 'Gemma 3 12B',
-    tier: 'Multilingual',
-    description: 'Strong multilingual prose',
-    neuronsPerMillionInput: 31_371,
-    neuronsPerMillionOutput: 50_560,
-  },
-  {
-    key: 'deepseek',
-    id: '@cf/deepseek-ai/deepseek-r1-distill-qwen-32b',
-    name: 'DeepSeek R1 32B',
-    tier: 'Reasoning',
-    description: 'Heavy reasoning model',
-    neuronsPerMillionInput: 45_170,
-    neuronsPerMillionOutput: 443_756,
-  },
-];
-
 const SAMPLE_EN = `# 🚀 Q4 Release Summary
 
 Welcome to **RichMessage Studio** — powered by Telegram Bot API 10.1+ & Cloudflare Workers.
@@ -141,8 +102,8 @@ export function App() {
   const [isAiOutput, setIsAiOutput] = useState(false);
   const [direction, setDirection] = useState<DirectionMode>('auto');
 
-  const [models, setModels] = useState<ModelItem[]>(FALLBACK_MODELS);
-  const [selectedModel, setSelectedModel] = useState<string>(FALLBACK_MODELS[0]!.id);
+  const [models, setModels] = useState<ModelItem[]>([]);
+  const [selectedModel, setSelectedModel] = useState<string>('');
   const [quota, setQuota] = useState<QuotaInfo | null>(null);
   const [accessMode, setAccessMode] = useState<'public' | 'private'>('public');
 
@@ -266,6 +227,24 @@ export function App() {
       triggerHaptic('light');
     } catch {
       // Ignore refresh error silently
+    }
+  };
+
+  const handleRefreshModels = async () => {
+    if (!inTelegram) return;
+    try {
+      const res = await studioApi.refreshModels();
+      setModels(res.models);
+      if (
+        res.models.length > 0 &&
+        !res.models.some((m) => m.id === selectedModel)
+      ) {
+        setSelectedModel(res.models[0]!.id);
+      }
+      triggerHaptic('light');
+      showToast('info', `Loaded ${res.models.length} active models from Cloudflare.`);
+    } catch {
+      showToast('error', 'Failed to refresh Cloudflare model catalog.');
     }
   };
 
@@ -518,6 +497,7 @@ export function App() {
         models={models}
         selectedModel={selectedModel}
         onSelectModel={handleSelectModel}
+        onRefreshModels={inTelegram ? handleRefreshModels : undefined}
         quota={quota}
         onRefreshQuota={handleRefreshQuota}
         accessMode={accessMode}

@@ -12,14 +12,19 @@ import {
 } from '../quota/neuronTracker';
 import type { InputRichMessage } from '../telegram/types';
 import type { AiAction, Env, RichValidationStats } from '../types';
-import { estimateTokenCount, getModelById } from './models';
-
-const FALLBACK_MODEL_ID = '@cf/meta/llama-3.2-3b-instruct';
+import {
+  estimateTokenCount,
+  fetchAvailableModels,
+  findModelById,
+  type AiModelConfig,
+} from './models';
 
 export interface SlowPathOptions {
-  modelId: string;
+  modelId?: string;
   action?: AiAction;
   direction?: 'auto' | 'rtl' | 'ltr';
+  /** Optional pre-fetched Cloudflare model catalog to avoid duplicate KV reads */
+  models?: readonly AiModelConfig[];
   /** Optional callback receiving partial generated text during streaming (for sendRichMessageDraft) */
   onStreamChunk?: (partialText: string) => Promise<void> | void;
 }
@@ -152,8 +157,8 @@ function extractTextFromContentField(content: unknown): string {
 
 /**
  * Parses Cloudflare Workers AI responses across native (`{ response, usage }`),
- * wrapped (`{ result: { response | choices } }`), and OpenAI-compatible
- * (`{ choices: [{ message: { content } }], usage }`) schemas.
+ * Responses API (`{ output_text, output }`), wrapped (`{ result: { response | choices } }`),
+ * and OpenAI-compatible (`{ choices: [{ message: { content } }], usage }`) schemas.
  */
 export function extractNonStreamResponse(raw: unknown): ExtractedAiResponse {
   if (typeof raw === 'string') {
@@ -175,6 +180,8 @@ export function extractNonStreamResponse(raw: unknown): ExtractedAiResponse {
 
   if (typeof obj.response === 'string') {
     text = obj.response;
+  } else if (typeof obj.output_text === 'string' && obj.output_text) {
+    text = obj.output_text;
   } else if (Array.isArray(obj.choices) && obj.choices.length > 0) {
     const first = obj.choices[0] as Record<string, unknown>;
     const message = first?.message as Record<string, unknown> | undefined;
@@ -187,6 +194,15 @@ export function extractNonStreamResponse(raw: unknown): ExtractedAiResponse {
       const delta = first.delta as Record<string, unknown>;
       text = extractTextFromContentField(delta.content);
     }
+  } else if (Array.isArray(obj.output)) {
+    // OpenAI Responses API output array (`gpt-oss-*` models)
+    text = obj.output
+      .map((item) => {
+        if (!item || typeof item !== 'object') return '';
+        const rec = item as Record<string, unknown>;
+        return extractTextFromContentField(rec.content);
+      })
+      .join('');
   } else if (typeof obj.result === 'string') {
     text = obj.result;
   } else if (typeof obj.text === 'string') {
@@ -195,11 +211,17 @@ export function extractNonStreamResponse(raw: unknown): ExtractedAiResponse {
 
   const usage = obj.usage as Record<string, unknown> | undefined;
   const promptTokens =
-    typeof usage?.prompt_tokens === 'number' ? usage.prompt_tokens : undefined;
+    typeof usage?.prompt_tokens === 'number'
+      ? usage.prompt_tokens
+      : typeof usage?.input_tokens === 'number'
+        ? usage.input_tokens
+        : undefined;
   const completionTokens =
     typeof usage?.completion_tokens === 'number'
       ? usage.completion_tokens
-      : undefined;
+      : typeof usage?.output_tokens === 'number'
+        ? usage.output_tokens
+        : undefined;
   const actualNeurons =
     typeof usage?.neurons === 'number' ? usage.neurons : undefined;
 
@@ -348,20 +370,28 @@ async function invokeModelOnce(
   return extractNonStreamResponse(rawResult);
 }
 
+function isDeprecationError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return /\b5028\b|deprecated|410\s*gone/i.test(msg);
+}
+
 /**
  * Slow Path Entry Point:
- * Invokes Cloudflare Workers AI (`env.AI`) with resilient multi-stage retry:
- * 1. Primary model (streaming if `onStreamChunk` provided, else non-streaming).
- * 2. Automatic non-streaming retry if streaming fails or yields empty output.
- * 3. Automatic minimal-payload retry if model rejects optional parameters.
- * 4. Automatic fallback to `@cf/meta/llama-3.2-3b-instruct` if the primary model fails or returns empty.
+ * Dynamically fetches active non-deprecated models & pricing from Cloudflare,
+ * runs the user's selected model with resilient retries, and fails over dynamically
+ * to another active model from Cloudflare's live catalog (never a hardcoded deprecated ID).
  */
 export async function runSlowPath(
   env: Env,
   inputText: string,
   options: SlowPathOptions,
 ): Promise<SlowPathResult> {
-  const primaryModel = getModelById(options.modelId);
+  let activeCatalog: readonly AiModelConfig[] =
+    options.models && options.models.length > 0
+      ? options.models
+      : (await fetchAvailableModels(env)).models;
+
+  const primaryModel = findModelById(activeCatalog, options.modelId);
   const action: AiAction = options.action ?? 'structure';
   const messages = buildMessages(inputText, action);
   const temperature = action === 'fix_formatting' ? 0.15 : 0.35;
@@ -384,8 +414,12 @@ export async function runSlowPath(
     lastError = err;
   }
 
-  // Stage 2: If streaming threw OR produced empty cleaned output, retry primary non-streaming
-  if (shouldStream && !cleanModelOutput(extracted.text)) {
+  // Stage 2: If streaming threw (non-deprecation) OR yielded empty text, retry primary non-streaming
+  if (
+    shouldStream &&
+    !cleanModelOutput(extracted.text) &&
+    !isDeprecationError(lastError)
+  ) {
     try {
       extracted = await invokeModelOnce(env, primaryModel.id, messages, {
         maxTokens: primaryModel.defaultMaxTokens,
@@ -398,8 +432,12 @@ export async function runSlowPath(
     }
   }
 
-  // Stage 3: If primary threw (e.g. parameter mismatch), retry once with minimal `{ messages }`
-  if (lastError && !cleanModelOutput(extracted.text)) {
+  // Stage 3: If primary threw a non-deprecation error (e.g. parameter mismatch), retry minimal `{ messages }`
+  if (
+    lastError &&
+    !isDeprecationError(lastError) &&
+    !cleanModelOutput(extracted.text)
+  ) {
     try {
       const rawMinimal = await callWorkersAi(env.AI, primaryModel.id, {
         messages,
@@ -413,25 +451,34 @@ export async function runSlowPath(
     }
   }
 
-  // Stage 4: If primary model still failed or returned empty, fail over to fast Llama 3.2 3B
-  if (!cleanModelOutput(extracted.text) && primaryModel.id !== FALLBACK_MODEL_ID) {
-    const fallbackModel = getModelById(FALLBACK_MODEL_ID);
-    try {
-      const fbExtracted = await invokeModelOnce(env, fallbackModel.id, messages, {
-        maxTokens: fallbackModel.defaultMaxTokens,
-        temperature,
-        stream: false,
-      });
-      if (cleanModelOutput(fbExtracted.text)) {
-        extracted = fbExtracted;
-        activeModel = fallbackModel;
-        lastError = null;
-        warnings.push(
-          `${primaryModel.name} did not return output; automatically completed with ${fallbackModel.name}.`,
-        );
+  // Stage 4: Dynamic failover using Cloudflare's live non-deprecated catalog
+  if (!cleanModelOutput(extracted.text)) {
+    if (isDeprecationError(lastError)) {
+      // Force-refresh catalog from Cloudflare so retired models are purged from KV immediately
+      activeCatalog = (await fetchAvailableModels(env, { forceRefresh: true }))
+        .models;
+    }
+
+    const candidates = activeCatalog.filter((m) => m.id !== primaryModel.id);
+    for (const candidate of candidates.slice(0, 2)) {
+      try {
+        const fbExtracted = await invokeModelOnce(env, candidate.id, messages, {
+          maxTokens: candidate.defaultMaxTokens,
+          temperature,
+          stream: false,
+        });
+        if (cleanModelOutput(fbExtracted.text)) {
+          extracted = fbExtracted;
+          activeModel = candidate;
+          lastError = null;
+          warnings.push(
+            `${primaryModel.name} was unavailable; automatically completed with ${candidate.name}.`,
+          );
+          break;
+        }
+      } catch (err) {
+        lastError = lastError ?? err;
       }
-    } catch (err) {
-      lastError = lastError ?? err;
     }
   }
 
@@ -453,6 +500,7 @@ export async function runSlowPath(
 
   const { neuronsConsumed } = await recordNeuronUsage(env, {
     modelId: activeModel.id,
+    modelRates: activeModel,
     inputTokens,
     outputTokens,
     actualNeurons: extracted.actualNeurons,

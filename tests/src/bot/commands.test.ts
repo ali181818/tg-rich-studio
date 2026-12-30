@@ -51,7 +51,7 @@ describe('src/bot/commands.ts', () => {
 
     const modelRes = await buildModelRichHtml(env, 42);
     expect(modelRes.activeModelId).toBe('@cf/google/gemma-4-26b-a4b-it');
-    expect(modelRes.html).toContain('Gemma 4 26B MoE');
+    expect(modelRes.html).toContain('Gemma 4 26B A4B');
 
     const quotaHtml = await buildQuotaRichHtml(env, 42);
     expect(quotaHtml).toContain('Daily Neuron Quota');

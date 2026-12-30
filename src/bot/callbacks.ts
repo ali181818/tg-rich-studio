@@ -1,4 +1,4 @@
-import { getModelByKey } from '../ai/models';
+import { fetchAvailableModels, findModelByKey } from '../ai/models';
 import { UNAUTHORIZED_MESSAGE, isAuthorizedId } from '../middleware/auth';
 import { getDraft, updateUserPreferences } from '../storage/kv';
 import type { TelegramClient } from '../telegram/client';
@@ -69,18 +69,19 @@ export async function handleCallbackQuery(
   // 2. Model selection callbacks
   if (data.startsWith('model:')) {
     const key = data.slice(6);
-    const model = getModelByKey(key);
+    const catalog = await fetchAvailableModels(env);
+    const model = findModelByKey(catalog.models, key);
     if (!model) {
       await client.answerCallbackQuery({
         callback_query_id: callback.id,
-        text: 'Unknown model.',
+        text: 'Model no longer active — tap Refresh to load latest Cloudflare catalog.',
         show_alert: true,
       });
       return;
     }
 
-    await updateUserPreferences(env, userId, { model: model.id });
-    const { html, activeModelId } = await buildModelRichHtml(env, userId);
+    await updateUserPreferences(env, userId, { model: model.id }, catalog.models);
+    const { html, activeModelId, models } = await buildModelRichHtml(env, userId);
 
     if (chatId && messageId) {
       await tryEditRichMenu(
@@ -88,7 +89,7 @@ export async function handleCallbackQuery(
         chatId,
         messageId,
         html,
-        buildModelKeyboard(activeModelId),
+        buildModelKeyboard(activeModelId, models),
       );
     }
     await client.answerCallbackQuery({
@@ -136,26 +137,32 @@ export async function handleCallbackQuery(
 
   if ((data === 'menu:models' || data === 'menu:refresh_models') && chatId) {
     const bypass = data === 'menu:refresh_models';
-    const { html, activeModelId } = await buildModelRichHtml(env, userId, bypass);
+    const { html, activeModelId, models } = await buildModelRichHtml(
+      env,
+      userId,
+      bypass,
+    );
     if (bypass && messageId) {
       await tryEditRichMenu(
         client,
         chatId,
         messageId,
         html,
-        buildModelKeyboard(activeModelId),
+        buildModelKeyboard(activeModelId, models),
       );
     } else {
       await client.sendRichMessageWithFallback({
         chat_id: chatId,
         message_thread_id: messageThreadId,
         rich_message: { html },
-        reply_markup: buildModelKeyboard(activeModelId),
+        reply_markup: buildModelKeyboard(activeModelId, models),
       });
     }
     await client.answerCallbackQuery({
       callback_query_id: callback.id,
-      text: bypass ? 'Quota refreshed' : undefined,
+      text: bypass
+        ? `Refreshed ${models.length} active Cloudflare models`
+        : undefined,
     });
     return;
   }

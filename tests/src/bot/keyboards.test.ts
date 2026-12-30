@@ -43,8 +43,20 @@ describe('src/bot/keyboards.ts', () => {
     const modeKb = buildModeKeyboard('fast');
     expect(modeKb.inline_keyboard[1]![0]!.text).toContain('✅');
 
-    const modelKb = buildModelKeyboard('@cf/google/gemma-4-26b-a4b-it');
-    expect(modelKb.inline_keyboard[0]![0]!.text).toContain('✅ Gemma 4 26B MoE');
+    const modelKb = buildModelKeyboard('@cf/google/gemma-4-26b-a4b-it', [
+      {
+        key: 'm_g4',
+        id: '@cf/google/gemma-4-26b-a4b-it',
+        name: 'Gemma 4 26B A4B',
+        tier: 'Balanced',
+        description: 'Default',
+        neuronsPerMillionInput: 9091,
+        neuronsPerMillionOutput: 27273,
+        defaultMaxTokens: 4096,
+        source: 'cloudflare_binding',
+      },
+    ]);
+    expect(modelKb.inline_keyboard[0]![0]!.text).toContain('✅ Gemma 4 26B A4B');
 
     const quotaKb = buildQuotaKeyboard('https://bot.workers.dev');
     expect(quotaKb.inline_keyboard.length).toBe(2);

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_DAILY_NEURON_LIMIT,
   fetchCloudflareAnalyticsNeurons,
+  fetchCloudflarePlanTier,
   formatQuotaSummaryLine,
   getDailyLimit,
   getQuotaSnapshot,
@@ -45,7 +46,7 @@ describe('src/quota/neuronTracker.ts', () => {
     expect(renderQuotaBar(50, 10)).toBe('█████░░░░░');
   });
 
-  it('accumulates per-model daily usage in KV and formats summary lines', async () => {
+  it('accumulates per-model daily usage in KV using live model rates and formats summary lines', async () => {
     const kv = createMemoryKv();
     const env = { KV: kv, DAILY_NEURON_LIMIT: '10000' } as Pick<
       Env,
@@ -54,6 +55,10 @@ describe('src/quota/neuronTracker.ts', () => {
 
     await recordNeuronUsage(env, {
       modelId: '@cf/google/gemma-4-26b-a4b-it',
+      modelRates: {
+        neuronsPerMillionInput: 9_091,
+        neuronsPerMillionOutput: 27_273,
+      },
       inputTokens: 50_000,
       outputTokens: 20_000,
     });
@@ -66,24 +71,47 @@ describe('src/quota/neuronTracker.ts', () => {
     expect(formatQuotaSummaryLine(snap)).toContain('Remaining Quota: ~');
   });
 
-  it('syncs real-time Neurons from Cloudflare GraphQL Analytics API when configured', async () => {
+  it('syncs real-time Neurons and Workers plan tier from Cloudflare APIs when configured', async () => {
     const kv = createMemoryKv();
-    globalThis.fetch = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          data: {
-            viewer: {
-              accounts: [
-                {
-                  aiInferenceAdaptiveGroups: [{ sum: { totalNeurons: 1550 } }],
-                },
-              ],
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      if (url.includes('/graphql')) {
+        return new Response(
+          JSON.stringify({
+            data: {
+              viewer: {
+                accounts: [
+                  {
+                    aiInferenceAdaptiveGroups: [
+                      {
+                        count: 12,
+                        dimensions: { model: '@cf/google/gemma-4-26b-a4b-it' },
+                        sum: { totalNeurons: 1550 },
+                      },
+                    ],
+                  },
+                ],
+              },
             },
-          },
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      ),
-    ) as unknown as typeof fetch;
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('/subscriptions')) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            result: [
+              {
+                state: 'Paid',
+                rate_plan: { id: 'workers_paid', public_name: 'Workers Paid' },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('Not Found', { status: 404 });
+    }) as unknown as typeof fetch;
 
     const env = {
       KV: kv,
@@ -92,13 +120,15 @@ describe('src/quota/neuronTracker.ts', () => {
       CF_API_TOKEN: 'tok_123',
     };
 
-    const reported = await fetchCloudflareAnalyticsNeurons(env);
-    expect(reported).toBe(1550);
+    expect(await fetchCloudflareAnalyticsNeurons(env)).toBe(1550);
+    expect(await fetchCloudflarePlanTier(env)).toBe('paid');
 
     const snap = await getQuotaSnapshot(env);
     expect(snap.source).toBe('cloudflare_analytics');
+    expect(snap.planTier).toBe('paid');
     expect(snap.remaining).toBe(8450);
     expect(snap.remainingPercent).toBe(84.5);
+    expect(snap.byModel['@cf/google/gemma-4-26b-a4b-it']?.neurons).toBe(1550);
     expect(formatQuotaSummaryLine(snap)).toBe(
       'Remaining Quota: 8,450 / 10,000 Neurons (84.5%)',
     );

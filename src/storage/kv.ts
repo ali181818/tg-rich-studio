@@ -1,4 +1,8 @@
-import { isSupportedModelId, resolveDefaultModelId } from '../ai/models';
+import {
+  PREFERRED_DEFAULT_MODEL_ID,
+  resolveDefaultModelFromCatalog,
+  type AiModelConfig,
+} from '../ai/models';
 import type { DraftRecord, Env, ProcessingMode, UserPreferences } from '../types';
 
 const PREFS_KEY_PREFIX = 'user:prefs:';
@@ -7,11 +11,28 @@ const DRAFT_TTL_SECONDS = 60 * 60 * 24; // 24 hours
 
 const VALID_MODES = new Set<ProcessingMode>(['auto', 'fast', 'slow']);
 
+function isValidModelSlug(
+  modelId: string,
+  activeModels?: readonly AiModelConfig[],
+): boolean {
+  const trimmed = modelId.trim();
+  if (!trimmed || !trimmed.startsWith('@')) return false;
+  if (activeModels && activeModels.length > 0) {
+    return activeModels.some((m) => m.id === trimmed);
+  }
+  return /^@(?:cf|hf)\/[a-z0-9._-]+\/[a-z0-9._-]+$/i.test(trimmed);
+}
+
 export async function getUserPreferences(
   env: Env,
   userId: number,
+  activeModels?: readonly AiModelConfig[],
 ): Promise<UserPreferences> {
-  const fallbackModel = resolveDefaultModelId(env.DEFAULT_MODEL);
+  const fallbackModel =
+    activeModels && activeModels.length > 0
+      ? resolveDefaultModelFromCatalog(activeModels, env.DEFAULT_MODEL).id
+      : env.DEFAULT_MODEL?.trim() || PREFERRED_DEFAULT_MODEL_ID;
+
   const fallback: UserPreferences = {
     model: fallbackModel,
     mode: 'auto',
@@ -25,12 +46,16 @@ export async function getUserPreferences(
     }
 
     const parsed = raw as Partial<UserPreferences>;
-    const model =
-      typeof parsed.model === 'string' && isSupportedModelId(parsed.model)
-        ? parsed.model
-        : fallbackModel;
+    const savedModel = typeof parsed.model === 'string' ? parsed.model.trim() : '';
+
+    // Automatically heal saved preferences if the previously chosen model was deprecated by Cloudflare
+    const model = isValidModelSlug(savedModel, activeModels)
+      ? savedModel
+      : fallbackModel;
+
     const mode =
-      typeof parsed.mode === 'string' && VALID_MODES.has(parsed.mode as ProcessingMode)
+      typeof parsed.mode === 'string' &&
+      VALID_MODES.has(parsed.mode as ProcessingMode)
         ? (parsed.mode as ProcessingMode)
         : 'auto';
 
@@ -51,11 +76,14 @@ export async function updateUserPreferences(
   env: Env,
   userId: number,
   patch: Partial<Pick<UserPreferences, 'model' | 'mode'>>,
+  activeModels?: readonly AiModelConfig[],
 ): Promise<UserPreferences> {
-  const current = await getUserPreferences(env, userId);
+  const current = await getUserPreferences(env, userId, activeModels);
 
   const nextModel =
-    patch.model && isSupportedModelId(patch.model) ? patch.model : current.model;
+    patch.model && isValidModelSlug(patch.model, activeModels)
+      ? patch.model.trim()
+      : current.model;
   const nextMode =
     patch.mode && VALID_MODES.has(patch.mode) ? patch.mode : current.mode;
 

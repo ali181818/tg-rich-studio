@@ -1,4 +1,9 @@
-import { AI_MODELS, getModelById } from '../ai/models';
+import {
+  fetchAvailableModels,
+  findModelById,
+  formatModelDisplayName,
+  type AiModelConfig,
+} from '../ai/models';
 import { isPublicMode } from '../middleware/auth';
 import { escapeHtml } from '../parsers/fastPath';
 import {
@@ -29,12 +34,13 @@ export async function buildStartRichHtml(
   env: Env,
   userId: number,
 ): Promise<string> {
-  const [prefs, quota, cachedUsername] = await Promise.all([
-    getUserPreferences(env, userId),
+  const [catalog, quota, cachedUsername] = await Promise.all([
+    fetchAvailableModels(env),
     getQuotaSnapshot(env),
     getCachedBotUsername(env.KV),
   ]);
-  const model = getModelById(prefs.model);
+  const prefs = await getUserPreferences(env, userId, catalog.models);
+  const model = findModelById(catalog.models, prefs.model);
   const rawUsername = env.BOT_USERNAME?.trim() || cachedUsername || '';
   const botHandle = rawUsername
     ? `@${rawUsername.replace(/^@/, '')}`
@@ -89,31 +95,51 @@ export async function buildModeRichHtml(
 export async function buildModelRichHtml(
   env: Env,
   userId: number,
-  bypassAnalyticsCache = false,
-): Promise<{ html: string; activeModelId: string }> {
-  const [prefs, quota] = await Promise.all([
-    getUserPreferences(env, userId),
-    getQuotaSnapshot(env, { bypassAnalyticsCache }),
+  bypassCache = false,
+): Promise<{
+  html: string;
+  activeModelId: string;
+  models: AiModelConfig[];
+}> {
+  const [catalog, quota] = await Promise.all([
+    fetchAvailableModels(env, { forceRefresh: bypassCache }),
+    getQuotaSnapshot(env, { bypassAnalyticsCache: bypassCache }),
   ]);
+  const prefs = await getUserPreferences(env, userId, catalog.models);
 
-  const rows = AI_MODELS.map((m) => {
-    const isActive = m.id === prefs.model;
-    const label = isActive ? `<b>✅ ${escapeHtml(m.name)}</b>` : escapeHtml(m.name);
-    const rate = `${Math.round(m.neuronsPerMillionInput / 1000)}k / ${Math.round(m.neuronsPerMillionOutput / 1000)}k`;
-    return `<tr><td>${label}</td><td>${escapeHtml(m.tier)}</td><td><code>${rate}</code></td></tr>`;
-  }).join('');
+  const visibleModels = catalog.models.slice(0, 8);
+  const rows = visibleModels
+    .map((m) => {
+      const isActive = m.id === prefs.model;
+      const label = isActive
+        ? `<b>✅ ${escapeHtml(m.name)}</b>`
+        : escapeHtml(m.name);
+      const rate = `${Math.round(m.neuronsPerMillionInput / 1000)}k / ${Math.round(m.neuronsPerMillionOutput / 1000)}k`;
+      const ctx = m.contextWindow
+        ? `${Math.round(m.contextWindow / 1000)}k`
+        : '—';
+      return `<tr><td>${label}</td><td>${escapeHtml(m.tier)}</td><td align="right"><code>${ctx}</code></td><td align="right"><code>${rate}</code></td></tr>`;
+    })
+    .join('');
+
+  const catalogLabel =
+    catalog.source === 'cloudflare_binding'
+      ? `Cloudflare Live Catalog (${catalog.models.length} active)`
+      : catalog.source === 'cloudflare_api'
+        ? `Cloudflare API Catalog (${catalog.models.length} active)`
+        : 'Default Fallback Catalog';
 
   const html = [
     '<h2>🤖 Workers AI Model Selector</h2>',
-    `<aside><b>📊 ${escapeHtml(formatQuotaSummaryLine(quota))}</b><br/><code>${renderQuotaBar(quota.remainingPercent)}</code> · Resets in ${escapeHtml(quota.resetIn)}</aside>`,
+    `<aside><b>📊 ${escapeHtml(formatQuotaSummaryLine(quota))}</b><br/><code>${renderQuotaBar(quota.remainingPercent)}</code> · Resets in ${escapeHtml(quota.resetIn)}<br/>Source: <b>${escapeHtml(catalogLabel)}</b></aside>`,
     '<table bordered striped>',
-    '<thead><tr><th>Model</th><th>Tier</th><th>Neurons / 1M (In/Out)</th></tr></thead>',
+    '<thead><tr><th>Model</th><th>Tier</th><th>Ctx</th><th>N / 1M (In/Out)</th></tr></thead>',
     `<tbody>${rows}</tbody>`,
     '</table>',
-    '<footer>Select a model below for Slow Path &amp; Rich Studio AI actions.</footer>',
+    '<footer>Models &amp; Neuron rates are fetched live from Cloudflare (deprecated models auto-filtered). Open Rich Studio to browse all models.</footer>',
   ].join('\n');
 
-  return { html, activeModelId: prefs.model };
+  return { html, activeModelId: prefs.model, models: catalog.models };
 }
 
 export async function buildQuotaRichHtml(
@@ -121,11 +147,12 @@ export async function buildQuotaRichHtml(
   userId: number,
   bypassAnalyticsCache = false,
 ): Promise<string> {
-  const [prefs, quota] = await Promise.all([
-    getUserPreferences(env, userId),
+  const [catalog, quota] = await Promise.all([
+    fetchAvailableModels(env),
     getQuotaSnapshot(env, { bypassAnalyticsCache }),
   ]);
-  const activeModel = getModelById(prefs.model);
+  const prefs = await getUserPreferences(env, userId, catalog.models);
+  const activeModel = findModelById(catalog.models, prefs.model);
   const accessBadge = isPublicMode(env.ALLOWED_CHAT_IDS)
     ? '🌐 Public Mode'
     : '🔒 Private Allowlist';
@@ -133,6 +160,12 @@ export async function buildQuotaRichHtml(
     quota.source === 'cloudflare_analytics'
       ? 'Cloudflare GraphQL + KV'
       : 'Local KV Estimator';
+  const planLabel =
+    quota.planTier === 'paid'
+      ? `Workers Paid (10k free/day + $${quota.overageUsdPerThousandNeurons}/1k N)`
+      : quota.planTier === 'free'
+        ? 'Workers Free (10,000 Neurons/day cap)'
+        : 'Cloudflare Workers AI (10,000 free Neurons/day)';
 
   const modelEntries = Object.entries(quota.byModel);
   const breakdownHtml =
@@ -142,8 +175,9 @@ export async function buildQuotaRichHtml(
           '<thead><tr><th>Model</th><th>Reqs</th><th>Tokens (In / Out)</th><th>Neurons</th></tr></thead>',
           '<tbody>',
           ...modelEntries.map(([modelId, stats]) => {
-            const info = getModelById(modelId);
-            return `<tr><td>${escapeHtml(info.name)}</td><td align="right">${stats.requests}</td><td align="right"><code>${stats.inputTokens.toLocaleString('en-US')} / ${stats.outputTokens.toLocaleString('en-US')}</code></td><td align="right"><b>${stats.neurons.toFixed(1)}</b></td></tr>`;
+            const matched = catalog.models.find((m) => m.id === modelId);
+            const displayName = matched?.name ?? formatModelDisplayName(modelId);
+            return `<tr><td>${escapeHtml(displayName)}</td><td align="right">${stats.requests}</td><td align="right"><code>${stats.inputTokens.toLocaleString('en-US')} / ${stats.outputTokens.toLocaleString('en-US')}</code></td><td align="right"><b>${stats.neurons.toFixed(1)}</b></td></tr>`;
           }),
           '</tbody>',
           '</table>',
@@ -158,10 +192,12 @@ export async function buildQuotaRichHtml(
     '<tbody>',
     `<tr><td>UTC Date</td><td><code>${escapeHtml(quota.dateUtc)}</code></td></tr>`,
     `<tr><td>Reset Countdown</td><td><b>${escapeHtml(quota.resetIn)}</b> (00:00 UTC)</td></tr>`,
+    `<tr><td>Cloudflare Plan</td><td>${escapeHtml(planLabel)}</td></tr>`,
     `<tr><td>Requests Today</td><td>${quota.requests}</td></tr>`,
     `<tr><td>Total Tokens (In / Out)</td><td><code>${quota.inputTokens.toLocaleString('en-US')} / ${quota.outputTokens.toLocaleString('en-US')}</code></td></tr>`,
     `<tr><td>Tracking Source</td><td>${escapeHtml(sourceLabel)}</td></tr>`,
     `<tr><td>Active Model</td><td><b>${escapeHtml(activeModel.name)}</b></td></tr>`,
+    `<tr><td>Active Models Available</td><td><code>${catalog.models.length}</code> (live from Cloudflare)</td></tr>`,
     `<tr><td>Active Mode</td><td>${escapeHtml(prefs.mode.toUpperCase())}</td></tr>`,
     `<tr><td>Access Control</td><td>${accessBadge}</td></tr>`,
     '</tbody>',
@@ -220,12 +256,12 @@ export async function handleModelCommand(
   userId: number,
   messageThreadId?: number,
 ): Promise<void> {
-  const { html, activeModelId } = await buildModelRichHtml(env, userId);
+  const { html, activeModelId, models } = await buildModelRichHtml(env, userId);
   await client.sendRichMessageWithFallback({
     chat_id: chatId,
     message_thread_id: messageThreadId,
     rich_message: { html },
-    reply_markup: buildModelKeyboard(activeModelId),
+    reply_markup: buildModelKeyboard(activeModelId, models),
   });
 }
 

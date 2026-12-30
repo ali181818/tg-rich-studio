@@ -50,7 +50,27 @@ describe('src/api/routes.ts', () => {
   };
 
   const createEnv = (overrides: Partial<Env> = {}): Env => ({
-    AI: { run: aiRunMock } as unknown as Ai,
+    AI: {
+      run: aiRunMock,
+      models: vi.fn().mockResolvedValue([
+        {
+          id: 'u1',
+          name: '@cf/google/gemma-4-26b-a4b-it',
+          description: 'Gemma 4',
+          task: { id: 't', name: 'Text Generation', description: '' },
+          tags: [],
+          properties: [],
+        },
+        {
+          id: 'u2',
+          name: '@cf/zai-org/glm-4.7-flash',
+          description: 'GLM 4.7 Flash',
+          task: { id: 't', name: 'Text Generation', description: '' },
+          tags: [],
+          properties: [],
+        },
+      ]),
+    } as unknown as Ai,
     KV: {
       get: async (k: string, t?: string) => {
         const v = store.get(k);
@@ -155,13 +175,21 @@ describe('src/api/routes.ts', () => {
       html: '<h1>Hello <b>World</b></h1>',
     });
 
+    const modelsRes = await app.request(
+      '/api/models?refresh=1',
+      { headers: authHeaders },
+      env,
+    );
+    expect(modelsRes.status).toBe(200);
+    expect(((await modelsRes.json()) as { models: unknown[] }).models.length).toBe(2);
+
     const prefRes = await app.request(
       '/api/preferences',
       {
         method: 'PUT',
         headers: authHeaders,
         body: JSON.stringify({
-          model: '@cf/meta/llama-3.2-3b-instruct',
+          model: '@cf/zai-org/glm-4.7-flash',
           mode: 'fast',
         }),
       },

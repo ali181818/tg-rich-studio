@@ -101,4 +101,23 @@ describe('webapp/src/api.ts', () => {
     expect(res.inlineQuery).toBe('draft:abc12345');
     expect(res.preparedMessageId).toBe('prep_99');
   });
+
+  it('calls GET /api/models?refresh=1 to sync Cloudflare live model catalog', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          models: [{ key: 'm1', id: '@cf/google/gemma-4-26b-a4b-it', name: 'Gemma 4 26B A4B' }],
+          source: 'cloudflare_binding',
+          fetchedAt: '2026-12-30T00:00:00Z',
+          cached: false,
+        }),
+        { status: 200 },
+      ),
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const res = await studioApi.refreshModels();
+    expect(fetchMock.mock.calls[0]![0]).toBe('/api/models?refresh=1');
+    expect(res.models.length).toBe(1);
+  });
 });

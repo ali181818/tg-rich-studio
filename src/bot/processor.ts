@@ -1,4 +1,4 @@
-import { getModelById } from '../ai/models';
+import { fetchAvailableModels, findModelById } from '../ai/models';
 import { runSlowPath } from '../ai/slowPath';
 import {
   escapeHtml,
@@ -90,7 +90,9 @@ export async function processAndReplyContent(
   }
 
   // --- Slow Path (Workers AI + streaming sendRichMessageDraft / typing status) ---
-  const model = getModelById(prefs.model);
+  const catalog = await fetchAvailableModels(env);
+  const healedPrefs = await getUserPreferences(env, params.userId, catalog.models);
+  const model = findModelById(catalog.models, healedPrefs.model);
   const canStreamDraft = params.chatType === 'private';
   const draftId = Math.max(1, Math.floor(Date.now() % 2_000_000_000));
 
@@ -133,6 +135,7 @@ export async function processAndReplyContent(
   try {
     const aiResult = await runSlowPath(env, trimmed, {
       modelId: model.id,
+      models: catalog.models,
       action: 'structure',
       onStreamChunk: draftSupported
         ? async (partial) => {

@@ -15,13 +15,14 @@ const MODELS: ModelItem[] = [
     neuronsPerMillionOutput: 27273,
   },
   {
-    key: 'llama32',
-    id: '@cf/meta/llama-3.2-3b-instruct',
-    name: 'Llama 3.2 3B',
+    key: 'm_glm',
+    id: '@cf/zai-org/glm-4.7-flash',
+    name: 'GLM 4.7 Flash',
     tier: 'Fast',
     description: 'Fast lightweight model',
-    neuronsPerMillionInput: 4625,
-    neuronsPerMillionOutput: 30475,
+    neuronsPerMillionInput: 5455,
+    neuronsPerMillionOutput: 16364,
+    contextWindow: 128000,
   },
 ];
 
@@ -81,11 +82,11 @@ describe('webapp/src/components/Header.tsx', () => {
     const options = Array.from(container.querySelectorAll('[role="option"]'));
     expect(options.length).toBe(2);
 
-    const llamaOption = options.find((el) =>
-      el.textContent?.includes('Llama 3.2 3B'),
+    const glmOption = options.find((el) =>
+      el.textContent?.includes('GLM 4.7 Flash'),
     )!;
-    llamaOption.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    expect(onSelectModel).toHaveBeenCalledWith('@cf/meta/llama-3.2-3b-instruct');
+    glmOption.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(onSelectModel).toHaveBeenCalledWith('@cf/zai-org/glm-4.7-flash');
 
     const themeBtn = container.querySelector('button[aria-label="Toggle theme"]')!;
     themeBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));

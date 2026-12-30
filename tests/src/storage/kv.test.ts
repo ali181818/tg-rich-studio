@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { AiModelConfig } from '../../../src/ai/models';
 import {
   getDraft,
   getUserPreferences,
@@ -21,27 +22,65 @@ function createMemoryKv(): KVNamespace {
   } as unknown as KVNamespace;
 }
 
+const ACTIVE_MODELS: AiModelConfig[] = [
+  {
+    key: 'm_g4',
+    id: '@cf/google/gemma-4-26b-a4b-it',
+    name: 'Gemma 4 26B A4B',
+    tier: 'Balanced',
+    description: 'Default',
+    neuronsPerMillionInput: 9091,
+    neuronsPerMillionOutput: 27273,
+    defaultMaxTokens: 4096,
+    source: 'cloudflare_binding',
+  },
+  {
+    key: 'm_glm',
+    id: '@cf/zai-org/glm-4.7-flash',
+    name: 'GLM 4.7 Flash',
+    tier: 'Fast',
+    description: 'Fast',
+    neuronsPerMillionInput: 5455,
+    neuronsPerMillionOutput: 16364,
+    defaultMaxTokens: 4096,
+    source: 'cloudflare_binding',
+  },
+];
+
 describe('src/storage/kv.ts', () => {
-  it('returns default user preferences and persists valid updates', async () => {
+  it('persists valid preferences and auto-heals deprecated models against live Cloudflare catalog', async () => {
     const env = {
       KV: createMemoryKv(),
       DEFAULT_MODEL: '@cf/google/gemma-4-26b-a4b-it',
     } as Env;
 
-    const initial = await getUserPreferences(env, 1001);
+    const initial = await getUserPreferences(env, 1001, ACTIVE_MODELS);
     expect(initial.model).toBe('@cf/google/gemma-4-26b-a4b-it');
     expect(initial.mode).toBe('auto');
 
-    const updated = await updateUserPreferences(env, 1001, {
-      model: '@cf/meta/llama-3.2-3b-instruct',
-      mode: 'fast',
-    });
-    expect(updated.model).toBe('@cf/meta/llama-3.2-3b-instruct');
-    expect(updated.mode).toBe('fast');
+    // Simulate a legacy saved preference referencing a retired model
+    await env.KV.put(
+      'user:prefs:1001',
+      JSON.stringify({
+        model: '@cf/meta/llama-3.2-3b-instruct',
+        mode: 'slow',
+        updatedAt: '2026-10-01T00:00:00Z',
+      }),
+    );
 
-    const reloaded = await getUserPreferences(env, 1001);
-    expect(reloaded.model).toBe('@cf/meta/llama-3.2-3b-instruct');
-    expect(reloaded.mode).toBe('fast');
+    // Passing active catalog automatically heals to active default model
+    const healed = await getUserPreferences(env, 1001, ACTIVE_MODELS);
+    expect(healed.model).toBe('@cf/google/gemma-4-26b-a4b-it');
+    expect(healed.mode).toBe('slow');
+
+    const updated = await updateUserPreferences(
+      env,
+      1001,
+      { model: '@cf/zai-org/glm-4.7-flash', mode: 'fast' },
+      ACTIVE_MODELS,
+    );
+    expect(updated.model).toBe('@cf/zai-org/glm-4.7-flash');
+    expect(updated.mode).toBe('fast');
   });
 
   it('saves and retrieves Studio drafts scoped to the owning user ID', async () => {
@@ -60,7 +99,6 @@ describe('src/storage/kv.ts', () => {
       userId: 500,
       richHtml: '<h1>Title</h1>',
     });
-    // Unauthorized user cannot read someone else's draft
     expect(await getDraft(env, draft.id, 999)).toBeNull();
     expect(await getDraft(env, 'invalid!id')).toBeNull();
   });

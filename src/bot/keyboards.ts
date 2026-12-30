@@ -1,4 +1,4 @@
-import { AI_MODELS } from '../ai/models';
+import type { AiModelConfig } from '../ai/models';
 import type { InlineKeyboardButton, InlineKeyboardMarkup } from '../telegram/types';
 import type { Env, ProcessingMode } from '../types';
 
@@ -132,8 +132,13 @@ export function buildModeKeyboard(activeMode: ProcessingMode): InlineKeyboardMar
   };
 }
 
-export function buildModelKeyboard(activeModelId: string): InlineKeyboardMarkup {
-  const rows: InlineKeyboardButton[][] = AI_MODELS.map((model) => {
+export function buildModelKeyboard(
+  activeModelId: string,
+  models: readonly AiModelConfig[],
+): InlineKeyboardMarkup {
+  // Show top 8 active models from Cloudflare's live catalog (full searchable list available in Studio)
+  const visible = models.slice(0, 8);
+  const rows: InlineKeyboardButton[][] = visible.map((model) => {
     const active = model.id === activeModelId;
     const prefix = active ? '✅ ' : '';
     return [
@@ -145,7 +150,7 @@ export function buildModelKeyboard(activeModelId: string): InlineKeyboardMarkup 
   });
 
   rows.push([
-    { text: '🔄 Refresh Quota', callback_data: 'menu:refresh_models' },
+    { text: '🔄 Refresh Catalog & Quota', callback_data: 'menu:refresh_models' },
     { text: '📊 Full Quota', callback_data: 'menu:quota' },
   ]);
 

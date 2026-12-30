@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { AI_MODELS, isSupportedModelId } from '../ai/models';
+import { fetchAvailableModels } from '../ai/models';
 import { runSlowPath } from '../ai/slowPath';
 import { buildMessageActionKeyboard, resolveWebAppUrl } from '../bot/keyboards';
 import { isPublicMode, requireWebAppAuth, resolveSecret } from '../middleware/auth';
@@ -54,17 +54,20 @@ apiRoutes.get('/bootstrap', async (c) => {
       : undefined);
 
   const requestOrigin = new URL(c.req.url).origin;
-  const [preferences, quota, draft, bootstrapResult] = await Promise.all([
-    getUserPreferences(c.env, user.id),
+  const [catalog, quota, draft, bootstrapResult] = await Promise.all([
+    fetchAvailableModels(c.env),
     getQuotaSnapshot(c.env),
     draftId ? getDraft(c.env, draftId, user.id) : Promise.resolve(null),
     ensureTelegramBootstrapped(c.env, requestOrigin).catch(() => null),
   ]);
+  const preferences = await getUserPreferences(c.env, user.id, catalog.models);
 
   return c.json({
     user,
     preferences,
-    models: AI_MODELS,
+    models: catalog.models,
+    catalogSource: catalog.source,
+    catalogFetchedAt: catalog.fetchedAt,
     quota,
     accessMode: isPublicMode(c.env.ALLOWED_CHAT_IDS) ? 'public' : 'private',
     draft,
@@ -80,6 +83,21 @@ apiRoutes.get('/bootstrap', async (c) => {
             botUsername: null,
             webhookUrl: null,
           },
+  });
+});
+
+/**
+ * GET /api/models
+ * Fetches the live list of active Cloudflare Workers AI Text Generation models & Neuron rates.
+ */
+apiRoutes.get('/models', async (c) => {
+  const forceRefresh = c.req.query('refresh') === '1';
+  const catalog = await fetchAvailableModels(c.env, { forceRefresh });
+  return c.json({
+    models: catalog.models,
+    source: catalog.source,
+    fetchedAt: catalog.fetchedAt,
+    cached: catalog.cached,
   });
 });
 
@@ -121,8 +139,16 @@ apiRoutes.put('/preferences', async (c) => {
     return c.json({ error: 'Invalid JSON request body.' }, 400);
   }
 
-  if (body.model !== undefined && !isSupportedModelId(body.model)) {
-    return c.json({ error: `Unsupported model: ${body.model}` }, 400);
+  const catalog = await fetchAvailableModels(c.env);
+
+  if (
+    body.model !== undefined &&
+    !catalog.models.some((m) => m.id === body.model)
+  ) {
+    return c.json(
+      { error: `Model is not active in Cloudflare's catalog: ${body.model}` },
+      400,
+    );
   }
 
   if (
@@ -134,10 +160,15 @@ apiRoutes.put('/preferences', async (c) => {
     return c.json({ error: `Invalid mode: ${String(body.mode)}` }, 400);
   }
 
-  const preferences = await updateUserPreferences(c.env, user.id, {
-    model: body.model,
-    mode: body.mode,
-  });
+  const preferences = await updateUserPreferences(
+    c.env,
+    user.id,
+    {
+      model: body.model,
+      mode: body.mode,
+    },
+    catalog.models,
+  );
 
   return c.json({ preferences });
 });
@@ -207,13 +238,17 @@ apiRoutes.post('/ai/transform', async (c) => {
     ? (body.direction as 'auto' | 'rtl' | 'ltr')
     : 'auto';
 
-  const prefs = await getUserPreferences(c.env, user.id);
+  const catalog = await fetchAvailableModels(c.env);
+  const prefs = await getUserPreferences(c.env, user.id, catalog.models);
   const modelId =
-    body.model && isSupportedModelId(body.model) ? body.model : prefs.model;
+    body.model && catalog.models.some((m) => m.id === body.model)
+      ? body.model
+      : prefs.model;
 
   try {
     const result = await runSlowPath(c.env, body.text.trim(), {
       modelId,
+      models: catalog.models,
       action,
       direction,
     });

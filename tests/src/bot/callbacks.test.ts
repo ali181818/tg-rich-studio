@@ -1,9 +1,29 @@
 import { describe, expect, it, vi } from 'vitest';
+import { makeModelKey } from '../../../src/ai/models';
 import { handleCallbackQuery } from '../../../src/bot/callbacks';
 import { getUserPreferences, saveDraft } from '../../../src/storage/kv';
 import type { TelegramClient } from '../../../src/telegram/client';
 import type { TelegramCallbackQuery } from '../../../src/telegram/types';
 import type { Env } from '../../../src/types';
+
+const MOCK_MODELS = [
+  {
+    id: 'u1',
+    name: '@cf/google/gemma-4-26b-a4b-it',
+    description: 'Default',
+    task: { id: 't', name: 'Text Generation', description: '' },
+    tags: [],
+    properties: [],
+  },
+  {
+    id: 'u2',
+    name: '@cf/zai-org/glm-4.7-flash',
+    description: 'Fast model',
+    task: { id: 't', name: 'Text Generation', description: '' },
+    tags: [],
+    properties: [],
+  },
+];
 
 function createEnv(overrides: Partial<Env> = {}): Env {
   const store = new Map<string, string>();
@@ -12,6 +32,7 @@ function createEnv(overrides: Partial<Env> = {}): Env {
       run: vi.fn().mockResolvedValue({
         response: '<h1>Regenerated</h1><p>Done</p>',
       }),
+      models: vi.fn().mockResolvedValue(MOCK_MODELS),
     } as unknown as Ai,
     KV: {
       get: async (k: string, t?: string) => {
@@ -52,7 +73,7 @@ describe('src/bot/callbacks.ts', () => {
     expect((await getUserPreferences(env, 999)).mode).toBe('auto');
   });
 
-  it('switches processing mode, switches model, and re-parses draft via Fast Path', async () => {
+  it('switches processing mode, switches live Cloudflare model, and re-parses draft via Fast Path', async () => {
     const env = createEnv();
     const client = {
       answerCallbackQuery: vi.fn().mockResolvedValue(true),
@@ -78,15 +99,16 @@ describe('src/bot/callbacks.ts', () => {
     });
     expect((await getUserPreferences(env, 111)).mode).toBe('fast');
 
+    const glmKey = makeModelKey('@cf/zai-org/glm-4.7-flash');
     await handleCallbackQuery(env, client, {
       id: 'cb_model',
       from: { id: 111, is_bot: false, first_name: 'Owner' },
       message: baseMessage,
       chat_instance: 'inst',
-      data: 'model:llama32',
+      data: `model:${glmKey}`,
     });
     expect((await getUserPreferences(env, 111)).model).toBe(
-      '@cf/meta/llama-3.2-3b-instruct',
+      '@cf/zai-org/glm-4.7-flash',
     );
 
     const draft = await saveDraft(env, {

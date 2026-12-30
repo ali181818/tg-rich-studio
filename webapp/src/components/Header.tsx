@@ -6,6 +6,7 @@ interface HeaderProps {
   models: ModelItem[];
   selectedModel: string;
   onSelectModel: (modelId: string) => void;
+  onRefreshModels?: () => Promise<void>;
   quota: QuotaInfo | null;
   onRefreshQuota: () => Promise<void>;
   accessMode: 'public' | 'private';
@@ -47,6 +48,7 @@ export function Header({
   models,
   selectedModel,
   onSelectModel,
+  onRefreshModels,
   quota,
   onRefreshQuota,
   accessMode,
@@ -55,10 +57,20 @@ export function Header({
 }: HeaderProps) {
   const [openMenu, setOpenMenu] = useState<'none' | 'model' | 'quota'>('none');
   const [refreshing, setRefreshing] = useState(false);
+  const [refreshingModels, setRefreshingModels] = useState(false);
+  const [modelSearch, setModelSearch] = useState('');
   const headerRef = useRef<HTMLElement>(null);
 
   const activeModel =
     models.find((m) => m.id === selectedModel) ?? models[0] ?? null;
+
+  const filteredModels = modelSearch.trim()
+    ? models.filter((m) =>
+        `${m.name} ${m.id} ${m.tier} ${m.description}`
+          .toLowerCase()
+          .includes(modelSearch.trim().toLowerCase()),
+      )
+    : models;
 
   useEffect(() => {
     if (openMenu === 'none') return;
@@ -105,8 +117,19 @@ export function Header({
     }
   };
 
+  const handleRefreshModels = async () => {
+    if (!onRefreshModels) return;
+    setRefreshingModels(true);
+    try {
+      await onRefreshModels();
+    } finally {
+      setRefreshingModels(false);
+    }
+  };
+
   const handlePickModel = (modelId: string) => {
     setOpenMenu('none');
+    setModelSearch('');
     if (modelId !== selectedModel) {
       onSelectModel(modelId);
     } else {
@@ -281,103 +304,155 @@ export function Header({
               <div
                 role="listbox"
                 aria-label="Available Cloudflare Workers AI models"
-                class="absolute start-0 top-11 z-50 w-full min-w-[290px] rounded-2xl border p-2 shadow-2xl sm:end-0 sm:start-auto sm:w-80"
+                class="absolute start-0 top-11 z-50 flex max-h-[65vh] w-full min-w-[295px] flex-col rounded-2xl border p-2 shadow-2xl sm:end-0 sm:start-auto sm:w-88"
                 style={{
                   backgroundColor: 'var(--tg-bg)',
                   borderColor: 'var(--tg-border)',
                 }}
               >
-                <div class="mb-1.5 flex items-center justify-between px-2 pt-0.5">
+                <div class="mb-1.5 flex shrink-0 items-center justify-between gap-2 px-2 pt-0.5">
                   <span
                     class="text-[11px] font-bold uppercase tracking-wider"
                     style={{ color: 'var(--tg-hint)' }}
                   >
-                    Workers AI Model
+                    Cloudflare Models ({models.length})
                   </span>
-                  <span
-                    class="text-[10px]"
-                    style={{ color: 'var(--tg-hint)' }}
-                  >
-                    Neurons / 1M (In · Out)
-                  </span>
+                  <div class="flex items-center gap-1.5">
+                    <span
+                      class="text-[10px]"
+                      style={{ color: 'var(--tg-hint)' }}
+                    >
+                      N/1M (In·Out)
+                    </span>
+                    {onRefreshModels && (
+                      <button
+                        type="button"
+                        onClick={handleRefreshModels}
+                        disabled={refreshingModels}
+                        class="cursor-pointer rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
+                        style={{
+                          backgroundColor: 'var(--tg-secondary-bg)',
+                          color: 'var(--tg-accent)',
+                        }}
+                      >
+                        {refreshingModels ? '…' : '↻'}
+                      </button>
+                    )}
+                  </div>
                 </div>
 
-                <div class="space-y-1">
-                  {models.map((m) => {
-                    const isSelected = m.id === selectedModel;
-                    const style = TIER_STYLES[m.tier];
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        role="option"
-                        aria-selected={isSelected}
-                        onClick={() => handlePickModel(m.id)}
-                        class="flex w-full cursor-pointer flex-col gap-1 rounded-xl border px-2.5 py-2 text-start transition"
-                        style={
-                          isSelected
-                            ? {
-                                backgroundColor:
-                                  'color-mix(in srgb, var(--tg-accent) 11%, var(--tg-secondary-bg))',
-                                borderColor:
-                                  'color-mix(in srgb, var(--tg-accent) 45%, transparent)',
-                              }
-                            : {
-                                backgroundColor: 'transparent',
-                                borderColor: 'transparent',
-                              }
-                        }
-                      >
-                        <div class="flex items-center justify-between gap-2">
-                          <div class="flex items-center gap-1.5">
-                            <span
-                              class="text-xs font-bold"
-                              style={{ color: 'var(--tg-text)' }}
-                            >
-                              {m.name}
-                            </span>
-                            <span
-                              class="rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
-                              style={{
-                                backgroundColor: style.bg,
-                                color: style.text,
-                              }}
-                            >
-                              {m.tier}
-                            </span>
-                          </div>
+                {models.length > 5 && (
+                  <div class="mb-1.5 shrink-0 px-1">
+                    <input
+                      type="search"
+                      value={modelSearch}
+                      onInput={(e) =>
+                        setModelSearch((e.target as HTMLInputElement).value)
+                      }
+                      placeholder="Filter live Cloudflare models…"
+                      class="w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none"
+                      style={{
+                        backgroundColor: 'var(--tg-secondary-bg)',
+                        borderColor: 'var(--tg-border)',
+                        color: 'var(--tg-text)',
+                      }}
+                    />
+                  </div>
+                )}
 
-                          <div class="flex items-center gap-1.5">
-                            <span
-                              class="font-mono text-[10px]"
-                              style={{ color: 'var(--tg-hint)' }}
-                            >
-                              {formatNeuronRate(m.neuronsPerMillionInput)}/
-                              {formatNeuronRate(m.neuronsPerMillionOutput)}
-                            </span>
-                            {isSelected && (
+                <div class="studio-scroll min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5">
+                  {filteredModels.length === 0 ? (
+                    <p
+                      class="px-2 py-4 text-center text-xs"
+                      style={{ color: 'var(--tg-hint)' }}
+                    >
+                      No matching models found.
+                    </p>
+                  ) : (
+                    filteredModels.map((m) => {
+                      const isSelected = m.id === selectedModel;
+                      const style = TIER_STYLES[m.tier];
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          role="option"
+                          aria-selected={isSelected}
+                          onClick={() => handlePickModel(m.id)}
+                          class="flex w-full cursor-pointer flex-col gap-1 rounded-xl border px-2.5 py-2 text-start transition"
+                          style={
+                            isSelected
+                              ? {
+                                  backgroundColor:
+                                    'color-mix(in srgb, var(--tg-accent) 11%, var(--tg-secondary-bg))',
+                                  borderColor:
+                                    'color-mix(in srgb, var(--tg-accent) 45%, transparent)',
+                                }
+                              : {
+                                  backgroundColor: 'transparent',
+                                  borderColor: 'transparent',
+                                }
+                          }
+                        >
+                          <div class="flex items-center justify-between gap-2">
+                            <div class="flex min-w-0 items-center gap-1.5">
                               <span
-                                class="flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-bold"
+                                class="truncate text-xs font-bold"
+                                style={{ color: 'var(--tg-text)' }}
+                              >
+                                {m.name}
+                              </span>
+                              <span
+                                class="shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
                                 style={{
-                                  backgroundColor: 'var(--tg-button)',
-                                  color: 'var(--tg-button-text)',
+                                  backgroundColor: style.bg,
+                                  color: style.text,
                                 }}
                               >
-                                ✓
+                                {m.tier}
                               </span>
-                            )}
-                          </div>
-                        </div>
+                            </div>
 
-                        <p
-                          class="text-[11px] leading-snug"
-                          style={{ color: 'var(--tg-hint)' }}
-                        >
-                          {m.description}
-                        </p>
-                      </button>
-                    );
-                  })}
+                            <div class="flex shrink-0 items-center gap-1.5">
+                              {m.contextWindow && (
+                                <span
+                                  class="font-mono text-[10px]"
+                                  style={{ color: 'var(--tg-hint)' }}
+                                >
+                                  {Math.round(m.contextWindow / 1000)}k
+                                </span>
+                              )}
+                              <span
+                                class="font-mono text-[10px]"
+                                style={{ color: 'var(--tg-hint)' }}
+                              >
+                                {formatNeuronRate(m.neuronsPerMillionInput)}/
+                                {formatNeuronRate(m.neuronsPerMillionOutput)}
+                              </span>
+                              {isSelected && (
+                                <span
+                                  class="flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-bold"
+                                  style={{
+                                    backgroundColor: 'var(--tg-button)',
+                                    color: 'var(--tg-button-text)',
+                                  }}
+                                >
+                                  ✓
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <p
+                            class="line-clamp-2 text-[11px] leading-snug"
+                            style={{ color: 'var(--tg-hint)' }}
+                          >
+                            {m.description}
+                          </p>
+                        </button>
+                      );
+                    })
+                  )}
                 </div>
               </div>
             )}
@@ -508,6 +583,16 @@ export function Header({
                     : 'KV Estimator'}
                 </span>
               </div>
+              {quota.planTier && quota.planTier !== 'unknown' && (
+                <div class="flex justify-between">
+                  <span>Plan</span>
+                  <span style={{ color: 'var(--tg-text)' }}>
+                    {quota.planTier === 'paid'
+                      ? 'Workers Paid (10k free/day)'
+                      : 'Workers Free (10k/day cap)'}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
         </div>

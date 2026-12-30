@@ -23,8 +23,43 @@ function createMemoryKv(): KVNamespace {
   } as unknown as KVNamespace;
 }
 
+const LIVE_CATALOG_RAW = [
+  {
+    id: 'm1',
+    name: '@cf/google/gemma-4-26b-a4b-it',
+    description: 'Gemma 4 26B MoE',
+    task: { id: 't', name: 'Text Generation', description: '' },
+    tags: [],
+    properties: [
+      {
+        property_id: 'price',
+        value: JSON.stringify([
+          { price: 0.1, currency: 'USD', unit: 'per M input tokens' },
+          { price: 0.3, currency: 'USD', unit: 'per M output tokens' },
+        ]),
+      },
+    ],
+  },
+  {
+    id: 'm2',
+    name: '@cf/zai-org/glm-4.7-flash',
+    description: 'Fast active text model',
+    task: { id: 't', name: 'Text Generation', description: '' },
+    tags: [],
+    properties: [
+      {
+        property_id: 'price',
+        value: JSON.stringify([
+          { price: 0.06, currency: 'USD', unit: 'per M input tokens' },
+          { price: 0.18, currency: 'USD', unit: 'per M output tokens' },
+        ]),
+      },
+    ],
+  },
+];
+
 describe('src/ai/slowPath.ts', () => {
-  it('strips <think> and Gemma 4 thought tags, markdown code fences, and document wrappers', () => {
+  it('strips <think> and Gemma 4 thought tags and parses Responses/ChatCompletions schemas', () => {
     const raw =
       '<think>internal reasoning</think>\n<|thought|>gemma thought<|thought|>\n```html\n<html><body><h1>Report</h1><p>Clean</p></body></html>\n```';
     expect(cleanModelOutput(raw)).toBe('<h1>Report</h1><p>Clean</p>');
@@ -32,10 +67,23 @@ describe('src/ai/slowPath.ts', () => {
     expect(
       extractNonStreamResponse({
         result: {
-          choices: [{ message: { content: [{ type: 'text', text: '<p>Nested</p>' }] } }],
+          choices: [
+            { message: { content: [{ type: 'text', text: '<p>Nested</p>' }] } },
+          ],
         },
       }).text,
     ).toBe('<p>Nested</p>');
+
+    expect(
+      extractNonStreamResponse({
+        output_text: '<h1>Responses API</h1>',
+        usage: { input_tokens: 50, output_tokens: 20 },
+      }),
+    ).toMatchObject({
+      text: '<h1>Responses API</h1>',
+      promptTokens: 50,
+      completionTokens: 20,
+    });
   });
 
   it('runs Workers AI non-streaming, sanitizes output, detects RTL, and records Neurons', async () => {
@@ -46,7 +94,7 @@ describe('src/ai/slowPath.ts', () => {
     });
 
     const env = {
-      AI: { run } as unknown as Ai,
+      AI: { run, models: vi.fn().mockResolvedValue(LIVE_CATALOG_RAW) } as unknown as Ai,
       KV: kv,
       DAILY_NEURON_LIMIT: '10000',
     } as Env;
@@ -70,9 +118,7 @@ describe('src/ai/slowPath.ts', () => {
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
-        controller.enqueue(
-          encoder.encode('data: {"response":"<h1>Live "}\n\n'),
-        );
+        controller.enqueue(encoder.encode('data: {"response":"<h1>Live "}\n\n'));
         controller.enqueue(
           encoder.encode('data: {"response":"Stream</h1><p>Done</p>"}\n\n'),
         );
@@ -84,12 +130,12 @@ describe('src/ai/slowPath.ts', () => {
     const run = vi.fn().mockResolvedValue(stream);
     const onStreamChunk = vi.fn();
     const env = {
-      AI: { run } as unknown as Ai,
+      AI: { run, models: vi.fn().mockResolvedValue(LIVE_CATALOG_RAW) } as unknown as Ai,
       KV: kv,
     } as Env;
 
     const res = await runSlowPath(env, 'raw text', {
-      modelId: '@cf/meta/llama-3.2-3b-instruct',
+      modelId: '@cf/zai-org/glm-4.7-flash',
       action: 'summarize_details',
       onStreamChunk,
     });
@@ -103,7 +149,10 @@ describe('src/ai/slowPath.ts', () => {
     const run = vi.fn().mockResolvedValue({
       response: '# Markdown Reply\n\n- **Item 1**\n- Item 2',
     });
-    const env = { AI: { run } as unknown as Ai, KV: kv } as Env;
+    const env = {
+      AI: { run, models: vi.fn().mockResolvedValue(LIVE_CATALOG_RAW) } as unknown as Ai,
+      KV: kv,
+    } as Env;
 
     const res = await runSlowPath(env, 'some text', {
       modelId: '@cf/google/gemma-4-26b-a4b-it',
@@ -114,31 +163,40 @@ describe('src/ai/slowPath.ts', () => {
     expect(res.html).toContain('<b>Item 1</b>');
   });
 
-  it('retries non-streaming and fails over to Llama 3.2 3B if primary model fails or returns empty', async () => {
+  it('dynamically fails over to another active Cloudflare catalog model on 5028 deprecation error', async () => {
     const kv = createMemoryKv();
+    const modelsMock = vi.fn().mockResolvedValue(LIVE_CATALOG_RAW);
     const run = vi.fn().mockImplementation(async (modelId: string) => {
       if (modelId === '@cf/google/gemma-4-26b-a4b-it') {
-        return { choices: [{ message: { content: '' } }] };
+        throw new Error('5028: model deprecated');
       }
-      return { response: '<h1>Recovered</h1><p>Handled by fallback model.</p>' };
+      return { response: '<h1>Recovered</h1><p>Handled dynamically from live catalog.</p>' };
     });
 
-    const env = { AI: { run } as unknown as Ai, KV: kv } as Env;
+    const env = {
+      AI: { run, models: modelsMock } as unknown as Ai,
+      KV: kv,
+    } as Env;
+
     const res = await runSlowPath(env, 'raw unstructured text', {
       modelId: '@cf/google/gemma-4-26b-a4b-it',
       action: 'structure',
     });
 
-    expect(res.modelId).toBe('@cf/meta/llama-3.2-3b-instruct');
+    expect(res.modelId).toBe('@cf/zai-org/glm-4.7-flash');
     expect(res.html).toContain('<h1>Recovered</h1>');
     expect(res.validation.warnings.length).toBeGreaterThan(0);
+    // Forced a fresh catalog lookup when 5028 deprecation occurred
+    expect(modelsMock).toHaveBeenCalledTimes(2);
   });
 
   it('preserves `this` binding on env.AI.run (private #options field safe in workerd)', async () => {
     class WorkerdLikeAi {
       #options: unknown = null;
+      async models() {
+        return LIVE_CATALOG_RAW;
+      }
       async run(_model: string, input: Record<string, unknown>) {
-        // Throws `Cannot set properties of undefined (setting '#options')` if unbound
         this.#options = input;
         return {
           response: `<h1>Bound</h1><p>${this.#options ? 'OK' : 'FAIL'}</p>`,

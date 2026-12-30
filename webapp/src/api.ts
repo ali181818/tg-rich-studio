@@ -15,6 +15,11 @@ export interface ModelItem {
   description: string;
   neuronsPerMillionInput: number;
   neuronsPerMillionOutput: number;
+  usdPerMillionInput?: number;
+  usdPerMillionOutput?: number;
+  contextWindow?: number;
+  isBeta?: boolean;
+  source?: 'cloudflare_binding' | 'cloudflare_api' | 'fallback';
 }
 
 export interface QuotaInfo {
@@ -25,6 +30,8 @@ export interface QuotaInfo {
   remainingPercent: number;
   usedPercent: number;
   source: 'cloudflare_analytics' | 'kv_estimate';
+  planTier?: 'free' | 'paid' | 'unknown';
+  overageUsdPerThousandNeurons?: number;
   requests: number;
   inputTokens: number;
   outputTokens: number;
@@ -44,9 +51,18 @@ export interface BootstrapResponse {
     updatedAt: string;
   };
   models: ModelItem[];
+  catalogSource?: 'cloudflare_binding' | 'cloudflare_api' | 'fallback';
+  catalogFetchedAt?: string;
   quota: QuotaInfo;
   accessMode: 'public' | 'private';
   draft: DraftRecord | null;
+}
+
+export interface ModelsRefreshResponse {
+  models: ModelItem[];
+  source: 'cloudflare_binding' | 'cloudflare_api' | 'fallback';
+  fetchedAt: string;
+  cached: boolean;
 }
 
 export interface AiTransformResponse {
@@ -129,6 +145,10 @@ export const studioApi = {
 
   refreshQuota(): Promise<{ quota: QuotaInfo }> {
     return apiFetch<{ quota: QuotaInfo }>('/api/quota?refresh=1');
+  },
+
+  refreshModels(): Promise<ModelsRefreshResponse> {
+    return apiFetch<ModelsRefreshResponse>('/api/models?refresh=1');
   },
 
   updatePreferences(patch: {

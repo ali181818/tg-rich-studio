@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { resolveDefaultModelId } from './ai/models';
+import { PREFERRED_DEFAULT_MODEL_ID } from './ai/models';
 import { apiRoutes } from './api/routes';
 import { handleTelegramUpdate } from './bot/handlers';
 import {
@@ -59,7 +59,7 @@ app.get('/health', async (c) => {
     status: 'ok',
     service: 'tg-rich-studio',
     accessMode: isPublicMode(c.env.ALLOWED_CHAT_IDS) ? 'public' : 'private',
-    defaultModel: resolveDefaultModelId(c.env.DEFAULT_MODEL),
+    defaultModel: c.env.DEFAULT_MODEL?.trim() || PREFERRED_DEFAULT_MODEL_ID,
     config: {
       hasBotToken: Boolean(botToken),
       hasWebhookSecret: Boolean(webhookSecret),
@@ -126,7 +126,7 @@ app.on(['GET', 'POST'], '/setup', async (c) => {
     configured: true,
     alreadyConfigured: result.alreadyConfigured,
     accessMode: isPublicMode(c.env.ALLOWED_CHAT_IDS) ? 'public' : 'private',
-    defaultModel: resolveDefaultModelId(c.env.DEFAULT_MODEL),
+    defaultModel: c.env.DEFAULT_MODEL?.trim() || PREFERRED_DEFAULT_MODEL_ID,
     botUsername: result.state.botUsername ?? null,
     supportsInlineQueries: Boolean(result.state.supportsInlineQueries),
     webhookUrl: result.state.webhookUrl,
