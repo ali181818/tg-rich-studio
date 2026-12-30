@@ -1,0 +1,47 @@
+import { describe, expect, it } from 'vitest';
+import {
+  buildMessageActionKeyboard,
+  buildModeKeyboard,
+  buildModelKeyboard,
+  buildQuotaKeyboard,
+  buildStartKeyboard,
+  resolveWebAppUrl,
+} from '../../../src/bot/keyboards';
+
+describe('src/bot/keyboards.ts', () => {
+  it('resolves HTTPS Mini App URLs with optional draft query param and rejects non-HTTPS URLs', () => {
+    expect(
+      resolveWebAppUrl({ WEBAPP_URL: 'https://bot.workers.dev' }, undefined, 'abc123'),
+    ).toBe('https://bot.workers.dev/?draft=abc123');
+    expect(resolveWebAppUrl({ WEBAPP_URL: '' }, 'https://origin.workers.dev')).toBe(
+      'https://origin.workers.dev/',
+    );
+    expect(resolveWebAppUrl({ WEBAPP_URL: 'http://insecure.example.com' })).toBeNull();
+  });
+
+  it('builds Start, Mode, Model, Quota, and Message Action inline keyboards', () => {
+    const startKb = buildStartKeyboard('https://bot.workers.dev');
+    expect(startKb.inline_keyboard[0]![0]!.web_app?.url).toBe('https://bot.workers.dev');
+
+    const modeKb = buildModeKeyboard('fast');
+    expect(modeKb.inline_keyboard[1]![0]!.text).toContain('✅');
+
+    const modelKb = buildModelKeyboard('@cf/google/gemma-4-26b-a4b-it');
+    expect(modelKb.inline_keyboard[0]![0]!.text).toContain('✅ Gemma 4 26B MoE');
+
+    const quotaKb = buildQuotaKeyboard('https://bot.workers.dev');
+    expect(quotaKb.inline_keyboard.length).toBe(2);
+
+    const fastActions = buildMessageActionKeyboard(
+      'draft01',
+      'fast',
+      'https://bot.workers.dev/?draft=draft01',
+    );
+    expect(fastActions.inline_keyboard[0]![0]!.text).toContain('Edit in Studio');
+    expect(fastActions.inline_keyboard[0]![1]!.callback_data).toBe('regen:draft01');
+
+    const slowActions = buildMessageActionKeyboard('draft02', 'slow', null);
+    expect(slowActions.inline_keyboard[0]![0]!.text).toContain('Regenerate with AI');
+    expect(slowActions.inline_keyboard[1]![0]!.callback_data).toBe('fast:draft02');
+  });
+});

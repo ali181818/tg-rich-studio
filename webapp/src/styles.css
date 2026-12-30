@@ -1,0 +1,270 @@
+@import "tailwindcss";
+
+:root {
+  --tg-bg: #ffffff;
+  --tg-secondary-bg: #f4f6f9;
+  --tg-section-bg: #ffffff;
+  --tg-text: #111827;
+  --tg-hint: #6b7280;
+  --tg-link: #2481cc;
+  --tg-button: #2481cc;
+  --tg-button-text: #ffffff;
+  --tg-accent: #2481cc;
+  --tg-destructive: #dc2626;
+  --tg-border: rgba(17, 24, 39, 0.1);
+  --tg-bubble-bg: #ffffff;
+  --tg-chat-bg: #e5eff7;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--tg-secondary-bg);
+  color: var(--tg-text);
+  font-family: 'Inter', 'Vazirmatn', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+code,
+pre,
+.font-mono {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/* Native Telegram RichMessage Preview Styling */
+.tg-rich-preview {
+  font-size: 14.5px;
+  line-height: 1.58;
+  word-break: break-word;
+  color: var(--tg-text);
+}
+
+.tg-rich-preview[dir="rtl"] {
+  font-family: 'Vazirmatn', 'Inter', Tahoma, sans-serif;
+  text-align: right;
+  line-height: 1.75;
+}
+
+.tg-rich-preview h1 {
+  font-size: 1.32rem;
+  font-weight: 700;
+  line-height: 1.3;
+  margin: 0 0 0.65rem 0;
+  letter-spacing: -0.015em;
+}
+
+.tg-rich-preview h2 {
+  font-size: 1.12rem;
+  font-weight: 700;
+  line-height: 1.35;
+  margin: 1rem 0 0.45rem 0;
+}
+
+.tg-rich-preview h3,
+.tg-rich-preview h4,
+.tg-rich-preview h5,
+.tg-rich-preview h6 {
+  font-size: 0.98rem;
+  font-weight: 600;
+  margin: 0.8rem 0 0.35rem 0;
+}
+
+.tg-rich-preview p {
+  margin: 0 0 0.6rem 0;
+}
+
+.tg-rich-preview p:last-child {
+  margin-bottom: 0;
+}
+
+.tg-rich-preview a {
+  color: var(--tg-link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.tg-rich-preview hr {
+  border: none;
+  border-top: 1px solid var(--tg-border);
+  margin: 0.85rem 0;
+}
+
+.tg-rich-preview ul {
+  list-style: disc;
+  padding-inline-start: 1.35rem;
+  margin: 0.45rem 0 0.65rem 0;
+}
+
+.tg-rich-preview ol {
+  list-style: decimal;
+  padding-inline-start: 1.35rem;
+  margin: 0.45rem 0 0.65rem 0;
+}
+
+.tg-rich-preview li {
+  margin: 0.2rem 0;
+}
+
+.tg-rich-preview code {
+  font-size: 0.86em;
+  background: color-mix(in srgb, var(--tg-accent) 12%, transparent);
+  color: var(--tg-accent);
+  padding: 0.1rem 0.35rem;
+  border-radius: 5px;
+}
+
+.tg-rich-preview pre {
+  margin: 0.65rem 0;
+  padding: 0.75rem 0.9rem;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--tg-text) 7%, var(--tg-secondary-bg));
+  border: 1px solid var(--tg-border);
+  overflow-x: auto;
+  direction: ltr;
+  text-align: left;
+}
+
+.tg-rich-preview pre code {
+  background: transparent;
+  color: var(--tg-text);
+  padding: 0;
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+.tg-rich-preview blockquote {
+  margin: 0.65rem 0;
+  padding: 0.55rem 0.8rem;
+  border-inline-start: 3.5px solid var(--tg-accent);
+  background: color-mix(in srgb, var(--tg-accent) 9%, transparent);
+  border-radius: 8px;
+}
+
+.tg-rich-preview aside {
+  margin: 0.7rem 0;
+  padding: 0.65rem 0.85rem;
+  border-inline-start: 3.5px solid #f59e0b;
+  background: color-mix(in srgb, #f59e0b 11%, transparent);
+  border-radius: 10px;
+}
+
+.tg-rich-preview cite {
+  display: block;
+  margin-top: 0.35rem;
+  font-size: 0.82rem;
+  color: var(--tg-hint);
+  font-style: italic;
+}
+
+.tg-rich-preview footer {
+  margin-top: 0.75rem;
+  padding-top: 0.45rem;
+  border-top: 1px dashed var(--tg-border);
+  font-size: 0.78rem;
+  color: var(--tg-hint);
+}
+
+.tg-rich-preview details {
+  margin: 0.65rem 0;
+  border: 1px solid var(--tg-border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--tg-secondary-bg) 55%, transparent);
+  overflow: hidden;
+}
+
+.tg-rich-preview details summary {
+  cursor: pointer;
+  padding: 0.55rem 0.8rem;
+  font-weight: 600;
+  user-select: none;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.tg-rich-preview details summary::-webkit-details-marker {
+  display: none;
+}
+
+.tg-rich-preview details summary::before {
+  content: "▸";
+  display: inline-block;
+  color: var(--tg-accent);
+  transition: transform 0.16s ease;
+}
+
+.tg-rich-preview details[open] summary::before {
+  transform: rotate(90deg);
+}
+
+.tg-rich-preview details > *:not(summary) {
+  padding-inline: 0.8rem;
+}
+
+.tg-rich-preview details > *:last-child:not(summary) {
+  padding-bottom: 0.65rem;
+}
+
+.tg-rich-preview table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.7rem 0;
+  font-size: 0.84rem;
+  display: block;
+  overflow-x: auto;
+  border-radius: 9px;
+}
+
+.tg-rich-preview table thead {
+  background: color-mix(in srgb, var(--tg-accent) 13%, transparent);
+}
+
+.tg-rich-preview table th,
+.tg-rich-preview table td {
+  padding: 0.48rem 0.68rem;
+  border: 1px solid var(--tg-border);
+  white-space: nowrap;
+}
+
+.tg-rich-preview table th {
+  font-weight: 600;
+}
+
+.tg-rich-preview table[striped] tbody tr:nth-child(even) {
+  background: color-mix(in srgb, var(--tg-text) 3.5%, transparent);
+}
+
+.tg-rich-preview tg-spoiler {
+  background: color-mix(in srgb, var(--tg-text) 28%, transparent);
+  color: transparent;
+  border-radius: 4px;
+  padding: 0.05rem 0.3rem;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  user-select: none;
+}
+
+.tg-rich-preview tg-spoiler.revealed {
+  background: color-mix(in srgb, var(--tg-accent) 12%, transparent);
+  color: inherit;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--tg-hint) 35%, transparent);
+  border-radius: 999px;
+}

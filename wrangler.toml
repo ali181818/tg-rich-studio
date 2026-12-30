@@ -1,0 +1,52 @@
+name = "tg-rich-studio"
+main = "src/index.ts"
+compatibility_date = "2026-06-15"
+compatibility_flags = ["nodejs_compat"]
+
+# Preserve all environment variables & parameters configured in the Cloudflare Dashboard
+# across every GitHub-triggered deployment (never overwritten by git pushes).
+keep_vars = true
+
+# Automatically compile the Telegram Mini App into ./public before Wrangler bundles assets
+[build]
+command = "npm run build:webapp"
+
+# Cloudflare Workers AI binding (used by Slow Path with Gemma 4 / Llama / DeepSeek)
+[ai]
+binding = "AI"
+
+# Automatic Resource Provisioning (Wrangler >= 4.45.0):
+# No hardcoded `id` needed — Cloudflare automatically creates and binds the KV namespace on deploy.
+[[kv_namespaces]]
+binding = "KV"
+
+# Cloudflare Static Assets hosting the Telegram Mini App (compiled into ./public)
+[assets]
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = [
+  "/webhook",
+  "/webhook/*",
+  "/api/*",
+  "/health",
+  "/setup"
+]
+
+# All user-configurable variables & secrets are managed strictly inside the
+# Cloudflare Dashboard (Worker → Settings → Variables and Secrets):
+#
+# Required Secret:
+# - BOT_TOKEN           Telegram Bot API token from @BotFather
+#
+# Recommended Secret:
+# - WEBHOOK_SECRET      Random secret token used to authenticate Telegram webhook deliveries
+#
+# Optional Variables / Secrets (sensible built-in defaults apply when omitted):
+# - ALLOWED_CHAT_IDS    Comma-separated Telegram user/chat IDs for Private Mode (empty = Public Mode)
+# - DEFAULT_MODEL       Default Workers AI model (default: "@cf/google/gemma-4-26b-a4b-it")
+# - DAILY_NEURON_LIMIT  Daily free Neuron budget (default: "10000")
+# - WEBAPP_URL          Custom HTTPS domain override (auto-derived from Worker URL when omitted)
+# - BOT_USERNAME        Bot username without @ (auto-discovered via Telegram getMe when omitted)
+# - CF_ACCOUNT_ID       Cloudflare Account ID for GraphQL Analytics Neuron sync
+# - CF_API_TOKEN        Cloudflare API Token (Account Analytics: Read) for GraphQL Neuron sync

@@ -1,0 +1,30 @@
+{
+  "name": "tg-rich-studio",
+  "version": "1.0.0",
+  "description": "Production-ready Telegram Bot & Mini App on Cloudflare Workers converting text & Markdown into native Telegram RichMessage (Bot API 10.1+) via Fast Path and Workers AI Slow Path.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "npm run build:webapp && npm run typecheck",
+    "build:webapp": "vite build --config webapp/vite.config.ts",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit && tsc -p webapp/tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "hono": "^4.7.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260601.0",
+    "@preact/preset-vite": "^2.9.3",
+    "@tailwindcss/vite": "^4.1.0",
+    "happy-dom": "^21.0.4",
+    "preact": "^10.25.4",
+    "tailwindcss": "^4.1.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0",
+    "vitest": "^3.1.0",
+    "wrangler": "^4.45.0"
+  }
+}

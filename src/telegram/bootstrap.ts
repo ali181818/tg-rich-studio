@@ -1,0 +1,177 @@
+import type { Env } from '../types';
+import { TelegramClient } from './client';
+import type { BotCommand } from './types';
+
+const BOOTSTRAP_KV_KEY = 'system:telegram_bootstrap';
+const BOOTSTRAP_SCHEMA_VERSION = 'v1';
+
+export const BOT_COMMANDS: readonly BotCommand[] = [
+  { command: 'start', description: 'Welcome & open Rich Studio' },
+  { command: 'mode', description: 'Switch Auto / Fast Path / Slow Path' },
+  { command: 'model', description: 'Select Workers AI model & view quota' },
+  { command: 'quota', description: 'Detailed daily Neuron usage & reset timer' },
+  { command: 'status', description: 'Bot status & daily Neuron quota' },
+  { command: 'fast', description: 'Force instant 0-Neuron Markdown conversion' },
+  { command: 'slow', description: 'Force Workers AI structuring' },
+  { command: 'help', description: 'RichMessage formatting cheat sheet' },
+];
+
+export interface TelegramBootstrapState {
+  fingerprint: string;
+  origin: string;
+  webhookUrl: string;
+  menuButtonUrl: string;
+  botUsername?: string;
+  configuredAt: string;
+}
+
+export type BootstrapResult =
+  | {
+      ok: true;
+      alreadyConfigured: boolean;
+      state: TelegramBootstrapState;
+    }
+  | {
+      ok: false;
+      skipped?: boolean;
+      reason: string;
+    };
+
+async function sha256Hex(input: string): Promise<string> {
+  const bytes = new TextEncoder().encode(input);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+export function normalizeHttpsOrigin(raw?: string): string | null {
+  if (!raw || !raw.trim()) return null;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== 'https:') return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+export async function computeBootstrapFingerprint(
+  origin: string,
+  botToken: string,
+  webhookSecret?: string,
+): Promise<string> {
+  const raw = `${BOOTSTRAP_SCHEMA_VERSION}|${origin}|${botToken.trim()}|${webhookSecret?.trim() ?? ''}`;
+  return (await sha256Hex(raw)).slice(0, 24);
+}
+
+export async function getBootstrapState(
+  kv: KVNamespace,
+): Promise<TelegramBootstrapState | null> {
+  try {
+    const raw = await kv.get(BOOTSTRAP_KV_KEY, 'json');
+    if (raw && typeof raw === 'object' && typeof (raw as TelegramBootstrapState).fingerprint === 'string') {
+      return raw as TelegramBootstrapState;
+    }
+  } catch {
+    // Ignore KV read errors
+  }
+  return null;
+}
+
+export async function getCachedBotUsername(
+  kv: KVNamespace,
+): Promise<string | undefined> {
+  const state = await getBootstrapState(kv);
+  return state?.botUsername;
+}
+
+/**
+ * Automatically configures Telegram Webhook, Bot Commands, and Mini App Menu Button
+ * using the deployed Cloudflare Worker's HTTPS origin and Dashboard secrets.
+ *
+ * Idempotent: caches a SHA-256 fingerprint of `(origin, BOT_TOKEN, WEBHOOK_SECRET)`
+ * in KV so it only calls Telegram on first boot or whenever Dashboard settings change.
+ */
+export async function ensureTelegramBootstrapped(
+  env: Pick<Env, 'KV' | 'BOT_TOKEN' | 'WEBHOOK_SECRET' | 'WEBAPP_URL'>,
+  requestOrigin?: string,
+  options?: { force?: boolean; client?: TelegramClient },
+): Promise<BootstrapResult> {
+  const botToken = env.BOT_TOKEN?.trim();
+  if (!botToken) {
+    return {
+      ok: false,
+      skipped: true,
+      reason: 'BOT_TOKEN secret is not configured in the Cloudflare Dashboard.',
+    };
+  }
+
+  const origin =
+    normalizeHttpsOrigin(env.WEBAPP_URL) ?? normalizeHttpsOrigin(requestOrigin);
+  if (!origin) {
+    return {
+      ok: false,
+      skipped: true,
+      reason: 'An HTTPS Worker URL is required to register the Telegram webhook and Mini App.',
+    };
+  }
+
+  const webhookSecret = env.WEBHOOK_SECRET?.trim() || undefined;
+  const fingerprint = await computeBootstrapFingerprint(
+    origin,
+    botToken,
+    webhookSecret,
+  );
+
+  if (!options?.force) {
+    const existing = await getBootstrapState(env.KV);
+    if (existing && existing.fingerprint === fingerprint) {
+      return { ok: true, alreadyConfigured: true, state: existing };
+    }
+  }
+
+  const client = options?.client ?? new TelegramClient(botToken);
+  const webhookUrl = `${origin}/webhook`;
+
+  try {
+    const me = await client.getMe();
+    await client.setWebhook({
+      url: webhookUrl,
+      ...(webhookSecret ? { secret_token: webhookSecret } : {}),
+      allowed_updates: ['message', 'callback_query', 'inline_query'],
+    });
+    await client.setMyCommands([...BOT_COMMANDS]);
+    await client.setChatMenuButton({
+      menu_button: {
+        type: 'web_app',
+        text: 'Rich Studio',
+        web_app: { url: origin },
+      },
+    });
+
+    const state: TelegramBootstrapState = {
+      fingerprint,
+      origin,
+      webhookUrl,
+      menuButtonUrl: origin,
+      ...(me.username ? { botUsername: me.username } : {}),
+      configuredAt: new Date().toISOString(),
+    };
+
+    await env.KV.put(BOOTSTRAP_KV_KEY, JSON.stringify(state));
+
+    return {
+      ok: true,
+      alreadyConfigured: false,
+      state,
+    };
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : 'Telegram bootstrap failed.';
+    return {
+      ok: false,
+      reason: message,
+    };
+  }
+}
