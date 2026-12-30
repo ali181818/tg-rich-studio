@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildFastGuideKeyboard,
   buildMessageActionKeyboard,
   buildModeKeyboard,
   buildModelKeyboard,
@@ -22,11 +23,16 @@ describe('src/bot/keyboards.ts', () => {
   it('builds Start, Mode, Model, Quota, and Message Action inline keyboards', () => {
     const startKb = buildStartKeyboard('https://bot.workers.dev');
     expect(startKb.inline_keyboard[0]![0]!.web_app?.url).toBe('https://bot.workers.dev');
-    // Defaults safely to Formatting Guide callback when inline mode is not enabled
-    expect(startKb.inline_keyboard[2]![1]!.callback_data).toBe('menu:help');
+    expect(startKb.inline_keyboard[2]![0]!.callback_data).toBe('menu:fastguide');
+    expect(startKb.inline_keyboard.length).toBe(3);
 
     const inlineStartKb = buildStartKeyboard('https://bot.workers.dev', true);
-    expect(inlineStartKb.inline_keyboard[2]![1]!.switch_inline_query_current_chat).toBeTruthy();
+    expect(inlineStartKb.inline_keyboard.length).toBe(4);
+    expect(inlineStartKb.inline_keyboard[3]![0]!.switch_inline_query_current_chat).toBeTruthy();
+
+    const fastGuideKb = buildFastGuideKeyboard(true);
+    expect(fastGuideKb.inline_keyboard[0]![0]!.callback_data).toBe('demo:fast');
+    expect(fastGuideKb.inline_keyboard[1]![0]!.switch_inline_query_current_chat).toBeTruthy();
 
     const modeKb = buildModeKeyboard('fast');
     expect(modeKb.inline_keyboard[1]![0]!.text).toContain('✅');

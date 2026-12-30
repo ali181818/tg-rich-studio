@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  buildFastGuideRichHtml,
   buildModeRichHtml,
   buildModelRichHtml,
   buildQuotaRichHtml,
   buildStartRichHtml,
+  handleFastGuideCommand,
   handleHelpCommand,
   handleModeCommand,
   handleModelCommand,
@@ -54,9 +56,14 @@ describe('src/bot/commands.ts', () => {
     const quotaHtml = await buildQuotaRichHtml(env, 42);
     expect(quotaHtml).toContain('Daily Neuron Quota');
     expect(quotaHtml).toContain('Public Mode');
+
+    const fastGuideHtml = await buildFastGuideRichHtml(env);
+    expect(fastGuideHtml).toContain('Complete Fast Path (/fast) User Guide');
+    expect(fastGuideHtml).toContain('@rich_studio_bot');
+    expect(fastGuideHtml).toContain('Copy-Paste Ready Example');
   });
 
-  it('dispatches /start, /mode, /model, /quota, and /help via sendRichMessageWithFallback', async () => {
+  it('dispatches /start, /mode, /model, /quota, /fastguide, and /help via sendRichMessageWithFallback', async () => {
     const env = createEnv();
     const sendRichMessageWithFallback = vi.fn().mockResolvedValue({
       message: { message_id: 1 },
@@ -68,8 +75,9 @@ describe('src/bot/commands.ts', () => {
     await handleModeCommand(env, client, 10, 42);
     await handleModelCommand(env, client, 10, 42);
     await handleQuotaCommand(env, client, 10, 42);
-    await handleHelpCommand(client, 10);
+    await handleFastGuideCommand(env, client, 10);
+    await handleHelpCommand(env, client, 10);
 
-    expect(sendRichMessageWithFallback).toHaveBeenCalledTimes(5);
+    expect(sendRichMessageWithFallback).toHaveBeenCalledTimes(6);
   });
 });

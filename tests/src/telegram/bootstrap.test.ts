@@ -129,5 +129,24 @@ describe('src/telegram/bootstrap.ts', () => {
       expect(rotated.alreadyConfigured).toBe(false);
     }
     expect(client.setWebhook).toHaveBeenCalledTimes(2);
+
+    // Enabling Inline Mode in BotFather is immediately picked up when refreshBotInfo is true (/setup)
+    (client.getMe as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      id: 1,
+      is_bot: true,
+      first_name: 'Rich Studio',
+      username: 'rich_studio_bot',
+      supports_inline_queries: true,
+    });
+    const refreshed = await ensureTelegramBootstrapped(
+      { ...env, WEBHOOK_SECRET: 'secret-2' },
+      'https://tg-rich-studio.example.workers.dev',
+      { client, refreshBotInfo: true },
+    );
+    expect(refreshed.ok).toBe(true);
+    if (refreshed.ok) {
+      expect(refreshed.alreadyConfigured).toBe(false);
+      expect(refreshed.state.supportsInlineQueries).toBe(true);
+    }
   });
 });

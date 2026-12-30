@@ -11,6 +11,7 @@ import { getBootstrapState, getCachedBotUsername } from '../telegram/bootstrap';
 import type { TelegramClient } from '../telegram/client';
 import type { Env, ProcessingMode } from '../types';
 import {
+  buildFastGuideKeyboard,
   buildModeKeyboard,
   buildModelKeyboard,
   buildQuotaKeyboard,
@@ -52,6 +53,7 @@ export async function buildStartRichHtml(
     `<aside><b>⚙️ Active Setup</b><br/>Mode: <b>${escapeHtml(MODE_LABELS[prefs.mode])}</b><br/>Model: <b>${escapeHtml(model.name)}</b> (<code>${escapeHtml(model.id)}</code>)<br/>${escapeHtml(formatQuotaSummaryLine(quota))}</aside>`,
     '<details><summary>Commands &amp; Quick Tips</summary>',
     '<ul>',
+    '<li><code>/fastguide</code> — Complete Fast Path Markdown &amp; syntax guide</li>',
     '<li><code>/mode</code> — Switch between Auto, Fast Path, and Slow Path</li>',
     '<li><code>/model</code> — Switch Cloudflare Workers AI model</li>',
     '<li><code>/quota</code> or <code>/status</code> — View daily Neuron usage &amp; reset timer</li>',
@@ -245,31 +247,134 @@ export async function handleQuotaCommand(
   });
 }
 
-export async function handleHelpCommand(
+export const FAST_GUIDE_SAMPLE_MARKDOWN = `# 🚀 Fast Path Demo
+
+Welcome to **RichMessage** with *zero AI latency* and \`0 Neurons\`.
+
+> [!TIP]
+> Fast Path automatically detects **RTL** (Persian/Arabic) and **LTR** scripts!
+
+| Element | Syntax | Cost |
+| :--- | :--- | :---: |
+| Bold &amp; Italic | \`**bold**\` / \`*italic*\` | \`0 N\` |
+| Spoiler | \`||hidden||\` | \`0 N\` |
+| Callout | \`> [!TIP]\` | \`0 N\` |
+
+<details>
+<summary>Expandable Checklist &amp; Code</summary>
+
+- [x] Headings, lists, tables &amp; quotes
+- [x] Collapsible sections &amp; dividers
+- [x] Upload any \`.md\` file directly in chat
+
+\`\`\`ts
+const cost = 0; // Deterministic Fast Path
+\`\`\`
+
+</details>
+
+:::footer
+Converted deterministically via Fast Path · Zero Neurons used
+:::`;
+
+export async function buildFastGuideRichHtml(env: Env): Promise<string> {
+  const cachedUsername = await getCachedBotUsername(env.KV);
+  const rawUsername = env.BOT_USERNAME?.trim() || cachedUsername || '';
+  const botHandle = rawUsername
+    ? `@${rawUsername.replace(/^@/, '')}`
+    : '@this_bot';
+
+  const copyExample = [
+    '# Project Update',
+    '',
+    'Status is **On Track** with *zero* blockers (`v2.1`).',
+    '',
+    '> [!TIP]',
+    '> Fast Path uses 0 Neurons and converts instantly!',
+    '',
+    '| Task | Owner | Status |',
+    '| :--- | :---: | ---: |',
+    '| API | Alice | Done |',
+    '| UI | Bob | In Progress |',
+    '',
+    ':::details Technical Notes',
+    '- [x] Deployed on Cloudflare Workers',
+    '- [ ] Enable inline mode',
+    ':::',
+    '',
+    ':::footer',
+    'Sent via Fast Path',
+    ':::',
+  ].join('\n');
+
+  return [
+    '<h1>⚡ Complete Fast Path (/fast) User Guide</h1>',
+    '<p><b>Fast Path</b> is a deterministic Markdown-to-RichMessage engine running with <b>zero AI latency</b> and <b>0 Neurons cost</b> — available directly in Telegram chat without opening the WebApp.</p>',
+    '<h2>1. Four Ways to Trigger Fast Path</h2>',
+    '<ol>',
+    '<li><b>Direct Command:</b> Send <code>/fast</code> followed by your Markdown text on the same line or next lines.</li>',
+    '<li><b>Reply Shortcut:</b> Reply to any existing chat message with <code>/fast</code> to convert it immediately.</li>',
+    '<li><b>Upload a File:</b> Drop any <code>.md</code>, <code>.markdown</code>, or <code>.txt</code> document into the chat (add caption <code>/fast</code> to override Slow mode).</li>',
+    `<li><b>Default Mode &amp; Inline:</b> Run <code>/mode</code> → <b>Always Fast Path</b> so every message uses Fast Path, or type <code>${escapeHtml(botHandle)} # Title **bold**</code> in any chat!</li>`,
+    '</ol>',
+    '<h2>2. Supported Markdown &amp; RichMessage Syntax</h2>',
+    '<table bordered striped>',
+    '<thead><tr><th>Feature</th><th>Syntax</th><th>Result</th></tr></thead>',
+    '<tbody>',
+    '<tr><td>Headings</td><td><code># H1</code> … <code>###### H6</code></td><td>Native section headings</td></tr>',
+    '<tr><td>Bold / Italic</td><td><code>**bold**</code>, <code>*italic*</code>, <code>***both***</code></td><td><b>bold</b>, <i>italic</i></td></tr>',
+    '<tr><td>Strike / Code</td><td><code>~~del~~</code>, <code>`code`</code></td><td><s>del</s>, <code>code</code></td></tr>',
+    '<tr><td>Spoiler</td><td><code>||secret text||</code></td><td>Tap-to-reveal spoiler</td></tr>',
+    '<tr><td>Links</td><td><code>[Title](https://...)</code></td><td>Clickable hyperlink</td></tr>',
+    '<tr><td>Lists &amp; Tasks</td><td><code>- item</code>, <code>1. item</code>, <code>- [x] done</code></td><td>Nested &amp; ☑/☐ checklists</td></tr>',
+    '<tr><td>Tables</td><td><code>| A | B |</code> + <code>| :--- | ---: |</code></td><td>Bordered table (≤ 20 cols)</td></tr>',
+    '<tr><td>Callouts</td><td><code>&gt; [!NOTE|TIP|IMPORTANT|WARNING|CAUTION]</code></td><td>Highlighted callout card</td></tr>',
+    '<tr><td>Quotes</td><td><code>&gt; text</code> (optional <code>&gt; -- Author</code>)</td><td>Blockquote &amp; citation</td></tr>',
+    '<tr><td>Expandable Quote</td><td><code>&gt;&gt; long text</code></td><td>Collapsible quote</td></tr>',
+    '<tr><td>Collapsible Box</td><td><code>:::details Title ... :::</code> or <code>&lt;details&gt;</code></td><td>Interactive drawer</td></tr>',
+    '<tr><td>Code Block</td><td><code>```ts ... ```</code></td><td>Formatted code block</td></tr>',
+    '<tr><td>Divider &amp; Footer</td><td><code>---</code> and <code>:::footer ... :::</code></td><td>Rule &amp; footer note</td></tr>',
+    '</tbody>',
+    '</table>',
+    '<details open><summary>3. Copy-Paste Ready Example</summary>',
+    `<pre><code class="language-markdown">${escapeHtml(copyExample)}</code></pre>`,
+    '</details>',
+    '<details><summary>4. RTL (Persian / Arabic) &amp; Telegram Limits</summary>',
+    '<ul>',
+    '<li><b>Automatic RTL/LTR:</b> Persian, Arabic, and Hebrew texts are automatically detected and right-aligned even when mixed with English technical terms or code blocks.</li>',
+    '<li><b>Limits Checked Automatically:</b> Up to <code>32,768</code> characters, <code>500</code> structural blocks, <code>20</code> table columns (wider tables are safely trimmed), and <code>16</code> nesting levels.</li>',
+    '<li><b>Strict Safety Fallback:</b> If a client rejects RichMessage formatting, the bot automatically delivers clean standard Telegram HTML instead of failing.</li>',
+    '</ul>',
+    '</details>',
+    '<footer>Tap "🧪 Send Live Example" below to see Fast Path output live, or reply with /fast to any message.</footer>',
+  ].join('\n');
+}
+
+export async function handleFastGuideCommand(
+  env: Env,
   client: TelegramClient,
   chatId: number,
   messageThreadId?: number,
 ): Promise<void> {
-  const html = [
-    '<h1>📖 Formatting &amp; Usage Guide</h1>',
-    '<p>Use standard Markdown or drop any <code>.md</code> document directly into this chat.</p>',
-    '<table bordered striped>',
-    '<thead><tr><th>Element</th><th>Syntax</th></tr></thead>',
-    '<tbody>',
-    '<tr><td>Headings</td><td><code># H1</code>, <code>## H2</code>, <code>### H3</code></td></tr>',
-    '<tr><td>Tables</td><td>GFM pipe syntax <code>| Col 1 | Col 2 |</code></td></tr>',
-    '<tr><td>Collapsible</td><td><code>&lt;details&gt;&lt;summary&gt;Title&lt;/summary&gt;Body&lt;/details&gt;</code> or <code>:::details Title</code></td></tr>',
-    '<tr><td>Callouts</td><td><code>&gt; [!TIP] Insight text</code></td></tr>',
-    '<tr><td>Spoiler</td><td><code>||hidden text||</code></td></tr>',
-    '<tr><td>Code</td><td>Fenced <code>```ts ... ```</code> blocks</td></tr>',
-    '</tbody>',
-    '</table>',
-    '<footer>Persian, Arabic, and Hebrew RTL scripts are automatically detected and aligned.</footer>',
-  ].join('\n');
-
+  const [html, bootstrapState] = await Promise.all([
+    buildFastGuideRichHtml(env),
+    getBootstrapState(env.KV),
+  ]);
   await client.sendRichMessageWithFallback({
     chat_id: chatId,
     message_thread_id: messageThreadId,
     rich_message: { html },
+    reply_markup: buildFastGuideKeyboard(
+      Boolean(bootstrapState?.supportsInlineQueries),
+    ),
   });
+}
+
+export async function handleHelpCommand(
+  env: Env,
+  client: TelegramClient,
+  chatId: number,
+  messageThreadId?: number,
+): Promise<void> {
+  await handleFastGuideCommand(env, client, chatId, messageThreadId);
 }

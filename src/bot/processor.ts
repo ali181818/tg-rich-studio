@@ -87,6 +87,9 @@ export async function processAndReplyContent(
   let progressMessageId: number | undefined;
   let draftSupported = false;
 
+  // Always show typing indicator immediately so the user gets instant visual feedback
+  await client.sendChatAction(params.chatId, 'typing', params.messageThreadId);
+
   if (canStreamDraft) {
     draftSupported = await client.sendRichMessageDraft({
       chat_id: params.chatId,
@@ -104,7 +107,6 @@ export async function processAndReplyContent(
   }
 
   if (!draftSupported) {
-    await client.sendChatAction(params.chatId, 'typing', params.messageThreadId);
     try {
       const progressMsg = await client.sendMessage({
         chat_id: params.chatId,

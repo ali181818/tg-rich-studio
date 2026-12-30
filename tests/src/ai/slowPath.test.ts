@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { cleanModelOutput, runSlowPath } from '../../../src/ai/slowPath';
+import {
+  cleanModelOutput,
+  extractNonStreamResponse,
+  runSlowPath,
+} from '../../../src/ai/slowPath';
 import type { Env } from '../../../src/types';
 
 function createMemoryKv(): KVNamespace {
@@ -20,10 +24,18 @@ function createMemoryKv(): KVNamespace {
 }
 
 describe('src/ai/slowPath.ts', () => {
-  it('strips <think> reasoning tags, markdown code fences, and document wrappers', () => {
+  it('strips <think> and Gemma 4 thought tags, markdown code fences, and document wrappers', () => {
     const raw =
-      '<think>internal reasoning</think>\n```html\n<html><body><h1>Report</h1><p>Clean</p></body></html>\n```';
+      '<think>internal reasoning</think>\n<|thought|>gemma thought<|thought|>\n```html\n<html><body><h1>Report</h1><p>Clean</p></body></html>\n```';
     expect(cleanModelOutput(raw)).toBe('<h1>Report</h1><p>Clean</p>');
+
+    expect(
+      extractNonStreamResponse({
+        result: {
+          choices: [{ message: { content: [{ type: 'text', text: '<p>Nested</p>' }] } }],
+        },
+      }).text,
+    ).toBe('<p>Nested</p>');
   });
 
   it('runs Workers AI non-streaming, sanitizes output, detects RTL, and records Neurons', async () => {
@@ -100,5 +112,25 @@ describe('src/ai/slowPath.ts', () => {
 
     expect(res.html).toContain('<h1>Markdown Reply</h1>');
     expect(res.html).toContain('<b>Item 1</b>');
+  });
+
+  it('retries non-streaming and fails over to Llama 3.2 3B if primary model fails or returns empty', async () => {
+    const kv = createMemoryKv();
+    const run = vi.fn().mockImplementation(async (modelId: string) => {
+      if (modelId === '@cf/google/gemma-4-26b-a4b-it') {
+        return { choices: [{ message: { content: '' } }] };
+      }
+      return { response: '<h1>Recovered</h1><p>Handled by fallback model.</p>' };
+    });
+
+    const env = { AI: { run } as unknown as Ai, KV: kv } as Env;
+    const res = await runSlowPath(env, 'raw unstructured text', {
+      modelId: '@cf/google/gemma-4-26b-a4b-it',
+      action: 'structure',
+    });
+
+    expect(res.modelId).toBe('@cf/meta/llama-3.2-3b-instruct');
+    expect(res.html).toContain('<h1>Recovered</h1>');
+    expect(res.validation.warnings.length).toBeGreaterThan(0);
   });
 });

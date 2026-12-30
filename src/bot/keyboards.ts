@@ -49,14 +49,40 @@ export function buildStartKeyboard(
   ]);
 
   rows.push([
+    { text: '⚡ Fast Path Guide', callback_data: 'menu:fastguide' },
     { text: '📊 Daily Neuron Quota', callback_data: 'menu:quota' },
-    supportsInlineQueries
-      ? {
-          text: '⚡ Try Inline Mode',
-          switch_inline_query_current_chat: '# Hello **Telegram**!',
-        }
-      : { text: '📖 Formatting Guide', callback_data: 'menu:help' },
   ]);
+
+  if (supportsInlineQueries) {
+    rows.push([
+      {
+        text: '🔎 Try Inline Mode',
+        switch_inline_query_current_chat: '# Hello **Telegram**!',
+      },
+    ]);
+  }
+
+  return { inline_keyboard: rows };
+}
+
+export function buildFastGuideKeyboard(
+  supportsInlineQueries = false,
+): InlineKeyboardMarkup {
+  const rows: InlineKeyboardButton[][] = [
+    [
+      { text: '🧪 Send Live Example', callback_data: 'demo:fast' },
+      { text: '⚡ Set Default: Fast Path', callback_data: 'mode:fast' },
+    ],
+  ];
+
+  if (supportsInlineQueries) {
+    rows.push([
+      {
+        text: '🔎 Try Inline Mode Now',
+        switch_inline_query_current_chat: '# Quick Note\n**Bold** & `code`',
+      },
+    ]);
+  }
 
   return { inline_keyboard: rows };
 }

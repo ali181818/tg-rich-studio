@@ -48,10 +48,11 @@ function extractSetupSecret(req: Request, querySecret?: string): string | null {
 // Health check endpoint — also performs idempotent auto-bootstrap on first HTTPS call
 app.get('/health', async (c) => {
   const requestOrigin = new URL(c.req.url).origin;
+  const refreshBotInfo = c.req.query('refresh') === '1';
   const [botToken, webhookSecret, bootstrap] = await Promise.all([
     resolveSecret(c.env.BOT_TOKEN),
     resolveSecret(c.env.WEBHOOK_SECRET),
-    ensureTelegramBootstrapped(c.env, requestOrigin),
+    ensureTelegramBootstrapped(c.env, requestOrigin, { refreshBotInfo }),
   ]);
 
   return c.json({
@@ -106,6 +107,7 @@ app.on(['GET', 'POST'], '/setup', async (c) => {
   const requestOrigin = new URL(c.req.url).origin;
   const result = await ensureTelegramBootstrapped(c.env, requestOrigin, {
     force,
+    refreshBotInfo: true,
   });
 
   if (!result.ok) {

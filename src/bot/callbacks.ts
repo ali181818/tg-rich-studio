@@ -5,10 +5,11 @@ import type { TelegramClient } from '../telegram/client';
 import type { TelegramCallbackQuery } from '../telegram/types';
 import type { Env, ProcessingMode } from '../types';
 import {
+  FAST_GUIDE_SAMPLE_MARKDOWN,
   buildModeRichHtml,
   buildModelRichHtml,
   buildQuotaRichHtml,
-  handleHelpCommand,
+  handleFastGuideCommand,
 } from './commands';
 import {
   buildModeKeyboard,
@@ -98,9 +99,26 @@ export async function handleCallbackQuery(
   }
 
   // 3. Menu navigation callbacks
-  if (data === 'menu:help' && chatId) {
-    await handleHelpCommand(client, chatId, messageThreadId);
+  if ((data === 'menu:help' || data === 'menu:fastguide') && chatId) {
+    await handleFastGuideCommand(env, client, chatId, messageThreadId);
     await client.answerCallbackQuery({ callback_query_id: callback.id });
+    return;
+  }
+
+  if (data === 'demo:fast' && chatId) {
+    await client.answerCallbackQuery({
+      callback_query_id: callback.id,
+      text: '⚡ Rendering Fast Path live example (0 Neurons)…',
+    });
+    await processAndReplyContent(env, client, {
+      chatId,
+      userId,
+      chatType: callback.message?.chat.type ?? 'private',
+      text: FAST_GUIDE_SAMPLE_MARKDOWN,
+      forcePath: 'fast',
+      requestOrigin,
+      messageThreadId,
+    });
     return;
   }
 

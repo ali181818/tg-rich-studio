@@ -4,6 +4,7 @@ import type { TelegramMessage, TelegramUpdate } from '../telegram/types';
 import type { Env } from '../types';
 import { handleCallbackQuery } from './callbacks';
 import {
+  handleFastGuideCommand,
   handleHelpCommand,
   handleModeCommand,
   handleModelCommand,
@@ -125,7 +126,10 @@ async function handleIncomingMessage(
         await handleStartCommand(env, client, chatId, userId, requestOrigin, threadId);
         return;
       case 'help':
-        await handleHelpCommand(client, chatId, threadId);
+        await handleHelpCommand(env, client, chatId, threadId);
+        return;
+      case 'fastguide':
+        await handleFastGuideCommand(env, client, chatId, threadId);
         return;
       case 'mode':
         await handleModeCommand(env, client, chatId, userId, threadId);
@@ -138,14 +142,14 @@ async function handleIncomingMessage(
         await handleQuotaCommand(env, client, chatId, userId, requestOrigin, threadId);
         return;
       case 'fast': {
-        const targetText = cmd.args || message.reply_to_message?.text || '';
+        const targetText =
+          cmd.args ||
+          message.reply_to_message?.text ||
+          message.reply_to_message?.caption ||
+          '';
         if (!targetText.trim()) {
-          await client.sendMessage({
-            chat_id: chatId,
-            message_thread_id: threadId,
-            text: '⚡ Usage: <code>/fast # Heading &amp; **Markdown**</code> (or reply to a message with <code>/fast</code>)',
-            parse_mode: 'HTML',
-          });
+          // Show the complete /fast user guide directly in chat!
+          await handleFastGuideCommand(env, client, chatId, threadId);
           return;
         }
         await processAndReplyContent(env, client, {
@@ -161,13 +165,34 @@ async function handleIncomingMessage(
         return;
       }
       case 'slow': {
-        const targetText = cmd.args || message.reply_to_message?.text || '';
+        const targetText =
+          cmd.args ||
+          message.reply_to_message?.text ||
+          message.reply_to_message?.caption ||
+          '';
         if (!targetText.trim()) {
-          await client.sendMessage({
+          await client.sendRichMessageWithFallback({
             chat_id: chatId,
             message_thread_id: threadId,
-            text: '🤖 Usage: <code>/slow raw text to structure</code> (or reply to a message with <code>/slow</code>)',
-            parse_mode: 'HTML',
+            rich_message: {
+              html: [
+                '<h2>🤖 Slow Path (Workers AI) Usage</h2>',
+                '<p>Send raw, unstructured text and Cloudflare Workers AI will organize it with headings, tables, callouts, and collapsible sections.</p>',
+                '<ul>',
+                '<li><b>Inline:</b> <code>/slow your raw notes here...</code></li>',
+                '<li><b>Reply:</b> Reply to any message with <code>/slow</code></li>',
+                '<li><b>Always Slow:</b> Tap the button below or run <code>/mode</code> to switch your default mode to Slow Path.</li>',
+                '</ul>',
+              ].join('\n'),
+            },
+            reply_markup: {
+              inline_keyboard: [
+                [
+                  { text: '🤖 Set Default: Always Slow Path', callback_data: 'mode:slow' },
+                  { text: '⚙️ Switch AI Model', callback_data: 'menu:models' },
+                ],
+              ],
+            },
           });
           return;
         }

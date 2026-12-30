@@ -14,6 +14,8 @@ import type { InputRichMessage } from '../telegram/types';
 import type { AiAction, Env, RichValidationStats } from '../types';
 import { estimateTokenCount, getModelById } from './models';
 
+const FALLBACK_MODEL_ID = '@cf/meta/llama-3.2-3b-instruct';
+
 export interface SlowPathOptions {
   modelId: string;
   action?: AiAction;
@@ -35,26 +37,23 @@ export interface SlowPathResult {
   quota: QuotaSnapshot;
 }
 
-const BASE_SYSTEM_PROMPT = `You are RichMessage Studio AI, an expert technical editor and information designer producing native Telegram Bot API 10.1+ RichMessage HTML.
+const BASE_SYSTEM_PROMPT = `You are RichMessage Studio AI, an expert technical editor producing native Telegram Bot API 10.1+ RichMessage HTML.
 
 STRICT OUTPUT RULES:
 1. Output ONLY valid Telegram RichMessage HTML fragments — NO markdown code fences (\`\`\`html), NO preamble, NO explanation, NO wrapper <html>/<body> tags.
 2. PRESERVE THE ORIGINAL LANGUAGE strictly (if the user writes in Persian/Farsi, Arabic, Russian, English, etc., write 100% in that exact language; NEVER translate).
 3. PRESERVE ALL FACTS, NUMBERS, NAMES, AND MEANING faithfully — never invent facts.
 4. Use ONLY these supported Telegram Bot API 10.1+ Rich HTML tags:
-   - Headings: <h1>, <h2>, <h3> (clear hierarchy; keep headings concise)
+   - Headings: <h1>, <h2>, <h3>
    - Paragraphs & Breaks: <p>, <br/>, <hr/>
    - Inline styles: <b>, <i>, <u>, <s>, <code>, <a href="https://...">, <tg-spoiler>
    - Lists: <ul>, <ol>, <li>
-   - Code blocks: <pre><code class="language-ts">...</code></pre> (escape <, >, & inside code)
-   - Tables: <table bordered striped><thead><tr><th>...</th></tr></thead><tbody><tr><td>...</td></tr></tbody></table>
-     * Maximum 20 columns.
-     * Table cells (<th> and <td>) may ONLY contain inline text/formatting (<b>, <i>, <code>), NEVER nested <p>/<ul>/<table>.
-   - Collapsible sections: <details><summary>Section Title</summary><p>...</p></details> (ideal for long explanations, FAQs, logs, or secondary details)
+   - Code blocks: <pre><code class="language-ts">...</code></pre>
+   - Tables: <table bordered striped><thead><tr><th>...</th></tr></thead><tbody><tr><td>...</td></tr></tbody></table> (max 20 columns; cells contain inline text only, never nested <p>/<ul>/<table>)
+   - Collapsible sections: <details><summary>Section Title</summary><p>...</p></details>
    - Callouts & Quotes: <aside><b>💡 Key Takeaway</b><br/>...</aside> or <blockquote>...<cite>Source</cite></blockquote>
    - Footer note: <footer>Short summary or metadata</footer>
-5. Stay strictly under Telegram's limits: max 32,768 characters, max 500 blocks, max 20 table columns, clean balanced tags.
-6. Avoid excessive emoji clutter; use subtle, purposeful typography and visual hierarchy.`;
+5. Stay strictly under Telegram limits (max 32,768 chars, max 500 blocks, max 20 table columns, clean balanced tags).`;
 
 const ACTION_INSTRUCTIONS: Record<AiAction, string> = {
   structure: `TASK: Transform the user's raw or unstructured text into a crisp, executive-ready Telegram RichMessage.
@@ -92,22 +91,27 @@ function buildMessages(userText: string, action: AiAction) {
 }
 
 /**
- * Strips model reasoning tags (`<think>...</think>`) and accidental code fences
- * returned by LLMs like DeepSeek R1 or Gemma 4 thinking mode.
+ * Strips model reasoning tags (`<think>...</think>`, Gemma 4 `<|thought|>...<|thought|>`
+ * and `<|channel>thought...<channel|>`) plus accidental markdown code fences.
  */
 export function cleanModelOutput(raw: string): string {
   let text = raw.trim();
 
-  // Remove complete <think>...</think> blocks
+  // Remove DeepSeek / generic <think>...</think> blocks
   text = text.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-
-  // Remove unclosed leading <think> if model hit max_tokens mid-thought
   if (/^<think>/i.test(text) && !/<\/think>/i.test(text)) {
     text = text.replace(/^<think>[\s\S]*/i, '').trim();
   }
 
+  // Remove Gemma 4 native thought blocks
+  text = text.replace(/<\|thought\|>[\s\S]*?<\|thought\|>/gi, '').trim();
+  text = text.replace(/<\|channel>thought[\s\S]*?<channel\|>/gi, '').trim();
+  text = text.replace(/^<\|thought\|>[\s\S]*/i, '').trim();
+
   // Unwrap outer markdown code fences like ```html ... ``` or ``` ... ```
-  const fenceMatch = text.match(/^```(?:html|xml|markdown|md)?\s*\n([\s\S]*?)\n```\s*$/i);
+  const fenceMatch = text.match(
+    /^```(?:html|xml|markdown|md)?\s*\n([\s\S]*?)\n```\s*$/i,
+  );
   if (fenceMatch) {
     text = fenceMatch[1]!.trim();
   }
@@ -128,11 +132,30 @@ interface ExtractedAiResponse {
   actualNeurons?: number;
 }
 
+function extractTextFromContentField(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => {
+        if (typeof part === 'string') return part;
+        if (part && typeof part === 'object') {
+          const rec = part as Record<string, unknown>;
+          if (typeof rec.text === 'string') return rec.text;
+          if (typeof rec.content === 'string') return rec.content;
+        }
+        return '';
+      })
+      .join('');
+  }
+  return '';
+}
+
 /**
- * Parses Cloudflare Workers AI responses across both standard (`{ response, usage }`)
- * and OpenAI-compatible (`{ choices: [{ message: { content } }], usage }`) schemas.
+ * Parses Cloudflare Workers AI responses across native (`{ response, usage }`),
+ * wrapped (`{ result: { response | choices } }`), and OpenAI-compatible
+ * (`{ choices: [{ message: { content } }], usage }`) schemas.
  */
-function extractNonStreamResponse(raw: unknown): ExtractedAiResponse {
+export function extractNonStreamResponse(raw: unknown): ExtractedAiResponse {
   if (typeof raw === 'string') {
     return { text: raw };
   }
@@ -141,6 +164,13 @@ function extractNonStreamResponse(raw: unknown): ExtractedAiResponse {
   }
 
   const obj = raw as Record<string, unknown>;
+
+  // Handle wrapped `{ result: { ... } }` envelopes recursively
+  if (obj.result && typeof obj.result === 'object' && !Array.isArray(obj.result)) {
+    const inner = extractNonStreamResponse(obj.result);
+    if (inner.text) return inner;
+  }
+
   let text = '';
 
   if (typeof obj.response === 'string') {
@@ -148,13 +178,19 @@ function extractNonStreamResponse(raw: unknown): ExtractedAiResponse {
   } else if (Array.isArray(obj.choices) && obj.choices.length > 0) {
     const first = obj.choices[0] as Record<string, unknown>;
     const message = first?.message as Record<string, unknown> | undefined;
-    if (typeof message?.content === 'string') {
-      text = message.content;
+    const msgContent = extractTextFromContentField(message?.content);
+    if (msgContent) {
+      text = msgContent;
     } else if (typeof first?.text === 'string') {
       text = first.text;
+    } else if (typeof first?.delta === 'object' && first.delta) {
+      const delta = first.delta as Record<string, unknown>;
+      text = extractTextFromContentField(delta.content);
     }
   } else if (typeof obj.result === 'string') {
     text = obj.result;
+  } else if (typeof obj.text === 'string') {
+    text = obj.text;
   }
 
   const usage = obj.usage as Record<string, unknown> | undefined;
@@ -181,6 +217,7 @@ async function consumeWorkersAiStream(
   const reader = stream.getReader();
   const decoder = new TextDecoder();
 
+  let rawBuffer = '';
   let sseBuffer = '';
   let accumulated = '';
   let promptTokens: number | undefined;
@@ -207,7 +244,9 @@ async function consumeWorkersAiStream(
       const { value, done } = await reader.read();
       if (done) break;
 
-      sseBuffer += decoder.decode(value, { stream: true });
+      const chunkStr = decoder.decode(value, { stream: true });
+      rawBuffer += chunkStr;
+      sseBuffer += chunkStr;
       const lines = sseBuffer.split('\n');
       sseBuffer = lines.pop() ?? '';
 
@@ -224,9 +263,18 @@ async function consumeWorkersAiStream(
           } else if (Array.isArray(parsed.choices) && parsed.choices.length > 0) {
             const first = parsed.choices[0] as Record<string, unknown>;
             const delta = first?.delta as Record<string, unknown> | undefined;
-            if (typeof delta?.content === 'string') {
-              accumulated += delta.content;
+            const deltaText = extractTextFromContentField(delta?.content);
+            if (deltaText) {
+              accumulated += deltaText;
+            } else if (typeof first?.text === 'string') {
+              accumulated += first.text;
+            } else {
+              const message = first?.message as Record<string, unknown> | undefined;
+              const msgText = extractTextFromContentField(message?.content);
+              if (msgText) accumulated += msgText;
             }
+          } else if (typeof parsed.text === 'string') {
+            accumulated += parsed.text;
           }
 
           const usage = parsed.usage as Record<string, unknown> | undefined;
@@ -250,65 +298,144 @@ async function consumeWorkersAiStream(
     reader.releaseLock();
   }
 
+  // Fallback if the ReadableStream delivered a single non-SSE JSON object
+  if (!accumulated.trim() && rawBuffer.trim().startsWith('{')) {
+    try {
+      return extractNonStreamResponse(JSON.parse(rawBuffer.trim()));
+    } catch {
+      // Fall through with empty text so caller retries non-streaming
+    }
+  }
+
   return { text: accumulated, promptTokens, completionTokens, actualNeurons };
+}
+
+async function invokeModelOnce(
+  env: Env,
+  modelId: string,
+  messages: ReturnType<typeof buildMessages>,
+  options: {
+    maxTokens: number;
+    temperature: number;
+    stream: boolean;
+    onStreamChunk?: (partialText: string) => Promise<void> | void;
+  },
+): Promise<ExtractedAiResponse> {
+  const aiRun = env.AI.run as (
+    model: string,
+    inputs: Record<string, unknown>,
+  ) => Promise<unknown>;
+
+  const rawResult = await aiRun(modelId, {
+    messages,
+    max_tokens: options.maxTokens,
+    temperature: options.temperature,
+    ...(options.stream ? { stream: true } : {}),
+  });
+
+  if (rawResult instanceof ReadableStream) {
+    return consumeWorkersAiStream(rawResult, options.onStreamChunk);
+  }
+  return extractNonStreamResponse(rawResult);
 }
 
 /**
  * Slow Path Entry Point:
- * Invokes Cloudflare Workers AI (`env.AI`) with the user's selected model to structure,
- * tabulate, summarize, or repair text into native Telegram Bot API 10.1+ RichMessage HTML,
- * records daily Neuron usage in KV, and enforces strict sanitization & validation.
+ * Invokes Cloudflare Workers AI (`env.AI`) with resilient multi-stage retry:
+ * 1. Primary model (streaming if `onStreamChunk` provided, else non-streaming).
+ * 2. Automatic non-streaming retry if streaming fails or yields empty output.
+ * 3. Automatic minimal-payload retry if model rejects optional parameters.
+ * 4. Automatic fallback to `@cf/meta/llama-3.2-3b-instruct` if the primary model fails or returns empty.
  */
 export async function runSlowPath(
   env: Env,
   inputText: string,
   options: SlowPathOptions,
 ): Promise<SlowPathResult> {
-  const model = getModelById(options.modelId);
+  const primaryModel = getModelById(options.modelId);
   const action: AiAction = options.action ?? 'structure';
   const messages = buildMessages(inputText, action);
-
+  const temperature = action === 'fix_formatting' ? 0.15 : 0.35;
   const shouldStream = typeof options.onStreamChunk === 'function';
+  const warnings: string[] = [];
 
-  let extracted: ExtractedAiResponse;
+  let activeModel = primaryModel;
+  let extracted: ExtractedAiResponse = { text: '' };
+  let lastError: unknown = null;
 
+  // Stage 1: Primary model (with stream when requested)
   try {
-    const aiInput: Record<string, unknown> = {
-      messages,
-      max_tokens: model.defaultMaxTokens,
-      temperature: action === 'fix_formatting' ? 0.15 : 0.35,
-      ...(shouldStream ? { stream: true } : {}),
-    };
+    extracted = await invokeModelOnce(env, primaryModel.id, messages, {
+      maxTokens: primaryModel.defaultMaxTokens,
+      temperature,
+      stream: shouldStream,
+      onStreamChunk: options.onStreamChunk,
+    });
+  } catch (err) {
+    lastError = err;
+  }
 
-    const rawResult = await (
-      env.AI.run as (
+  // Stage 2: If streaming threw OR produced empty cleaned output, retry primary non-streaming
+  if (shouldStream && !cleanModelOutput(extracted.text)) {
+    try {
+      extracted = await invokeModelOnce(env, primaryModel.id, messages, {
+        maxTokens: primaryModel.defaultMaxTokens,
+        temperature,
+        stream: false,
+      });
+      lastError = null;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  // Stage 3: If primary threw (e.g. parameter mismatch), retry once with minimal `{ messages }`
+  if (lastError && !cleanModelOutput(extracted.text)) {
+    try {
+      const aiRun = env.AI.run as (
         model: string,
         inputs: Record<string, unknown>,
-      ) => Promise<unknown>
-    )(model.id, aiInput);
+      ) => Promise<unknown>;
+      const rawMinimal = await aiRun(primaryModel.id, { messages });
+      extracted = extractNonStreamResponse(rawMinimal);
+      if (cleanModelOutput(extracted.text)) {
+        lastError = null;
+      }
+    } catch (err) {
+      lastError = err;
+    }
+  }
 
-    if (rawResult instanceof ReadableStream) {
-      extracted = await consumeWorkersAiStream(rawResult, options.onStreamChunk);
-    } else {
-      extracted = extractNonStreamResponse(rawResult);
-    }
-  } catch (err) {
-    // If streaming failed on a particular model runtime, retry once non-streaming
-    if (shouldStream) {
-      const retryResult = await (
-        env.AI.run as (
-          model: string,
-          inputs: Record<string, unknown>,
-        ) => Promise<unknown>
-      )(model.id, {
-        messages,
-        max_tokens: model.defaultMaxTokens,
-        temperature: action === 'fix_formatting' ? 0.15 : 0.35,
+  // Stage 4: If primary model still failed or returned empty, fail over to fast Llama 3.2 3B
+  if (!cleanModelOutput(extracted.text) && primaryModel.id !== FALLBACK_MODEL_ID) {
+    const fallbackModel = getModelById(FALLBACK_MODEL_ID);
+    try {
+      const fbExtracted = await invokeModelOnce(env, fallbackModel.id, messages, {
+        maxTokens: fallbackModel.defaultMaxTokens,
+        temperature,
+        stream: false,
       });
-      extracted = extractNonStreamResponse(retryResult);
-    } else {
-      throw err;
+      if (cleanModelOutput(fbExtracted.text)) {
+        extracted = fbExtracted;
+        activeModel = fallbackModel;
+        lastError = null;
+        warnings.push(
+          `${primaryModel.name} did not return output; automatically completed with ${fallbackModel.name}.`,
+        );
+      }
+    } catch (err) {
+      lastError = lastError ?? err;
     }
+  }
+
+  const cleanedOutput = cleanModelOutput(extracted.text);
+  if (!cleanedOutput) {
+    if (lastError instanceof Error) {
+      throw lastError;
+    }
+    throw new Error(
+      `Workers AI (${primaryModel.name}) returned an empty response.`,
+    );
   }
 
   const systemPlusInput = `${messages[0]!.content}\n${inputText}`;
@@ -318,34 +445,22 @@ export async function runSlowPath(
     extracted.completionTokens ?? estimateTokenCount(extracted.text);
 
   const { neuronsConsumed } = await recordNeuronUsage(env, {
-    modelId: model.id,
+    modelId: activeModel.id,
     inputTokens,
     outputTokens,
     actualNeurons: extracted.actualNeurons,
   });
 
-  const cleanedOutput = cleanModelOutput(extracted.text);
-
-  // If the LLM returned Markdown instead of HTML (or empty), seamlessly pass through Fast Path parser
+  // If the LLM returned Markdown instead of HTML, seamlessly pass through Fast Path parser
   const looksHtml = /<(h[1-6]|p|table|details|blockquote|aside|ul|ol|pre)\b/i.test(
     cleanedOutput,
   );
 
-  let finalHtml: string;
-  const warnings: string[] = [];
-
-  if (!cleanedOutput) {
-    warnings.push('AI returned empty output; fell back to deterministic parser.');
-    finalHtml = parseMarkdownToRichMessage(inputText, {
-      direction: options.direction,
-    }).html;
-  } else if (looksHtml) {
-    finalHtml = truncateRichHtmlToLimit(sanitizeRichHtml(cleanedOutput));
-  } else {
-    finalHtml = parseMarkdownToRichMessage(cleanedOutput, {
-      direction: options.direction,
-    }).html;
-  }
+  const finalHtml = looksHtml
+    ? truncateRichHtmlToLimit(sanitizeRichHtml(cleanedOutput))
+    : parseMarkdownToRichMessage(cleanedOutput, {
+        direction: options.direction,
+      }).html;
 
   const direction = options.direction ?? 'auto';
   const isRtl =
@@ -367,8 +482,8 @@ export async function runSlowPath(
     richMessage,
     html: finalHtml,
     isRtl,
-    modelId: model.id,
-    modelName: model.name,
+    modelId: activeModel.id,
+    modelName: activeModel.name,
     inputTokens,
     outputTokens,
     neuronsConsumed,

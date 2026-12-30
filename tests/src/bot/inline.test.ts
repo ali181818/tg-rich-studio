@@ -61,5 +61,33 @@ describe('src/bot/inline.ts', () => {
     expect(call.results[0].input_message_content.rich_message.html).toContain(
       '<h1>عنوان مهم</h1>',
     );
+    // Callout <aside> must never nest block <p> or <h1> tags inside it
+    const asideHtml: string = call.results[1].input_message_content.rich_message.html;
+    expect(asideHtml).toMatch(/^<aside>/);
+    expect(asideHtml).not.toContain('<p>');
+    expect(asideHtml).not.toContain('<h1>');
+  });
+
+  it('falls back cleanly to standard Telegram HTML InputTextMessageContent if InputRichMessageContent fails', async () => {
+    const answerInlineQuery = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Bad Request: rich_message invalid'))
+      .mockResolvedValueOnce(true);
+    const client = { answerInlineQuery } as unknown as TelegramClient;
+    const env = { ALLOWED_CHAT_IDS: '' } as Env;
+
+    await handleInlineQuery(env, client, {
+      id: 'iq_fallback',
+      from: { id: 1, is_bot: false, first_name: 'User' },
+      query: '# Hello **World**',
+      offset: '',
+    });
+
+    expect(answerInlineQuery).toHaveBeenCalledTimes(2);
+    const fallbackCall = answerInlineQuery.mock.calls[1]![0];
+    expect(fallbackCall.results[0].input_message_content.parse_mode).toBe('HTML');
+    expect(fallbackCall.results[0].input_message_content.message_text).toContain(
+      '<b>World</b>',
+    );
   });
 });
