@@ -10,7 +10,7 @@ const MODELS: ModelItem[] = [
     id: '@cf/google/gemma-4-26b-a4b-it',
     name: 'Gemma 4 26B MoE',
     tier: 'Balanced',
-    description: 'Default',
+    description: 'Default balanced MoE model',
     neuronsPerMillionInput: 9091,
     neuronsPerMillionOutput: 27273,
   },
@@ -19,7 +19,7 @@ const MODELS: ModelItem[] = [
     id: '@cf/meta/llama-3.2-3b-instruct',
     name: 'Llama 3.2 3B',
     tier: 'Fast',
-    description: 'Fast',
+    description: 'Fast lightweight model',
     neuronsPerMillionInput: 4625,
     neuronsPerMillionOutput: 30475,
   },
@@ -46,7 +46,7 @@ describe('webapp/src/components/Header.tsx', () => {
     document.body.innerHTML = '';
   });
 
-  it('renders model selector, live remaining Neuron quota, and handles model/theme toggles', () => {
+  it('renders custom model picker popover, live Neuron quota, and handles model/theme toggles', async () => {
     const onSelectModel = vi.fn();
     const onToggleTheme = vi.fn();
     const container = document.createElement('div');
@@ -68,12 +68,23 @@ describe('webapp/src/components/Header.tsx', () => {
 
     expect(container.textContent).toContain('Rich Studio');
     expect(container.textContent).toContain('Private');
+    expect(container.textContent).toContain('Gemma 4 26B MoE');
     expect(container.textContent).toContain('8,450');
-    expect(container.textContent).toContain('84.5%');
 
-    const select = container.querySelector('select')!;
-    select.value = MODELS[1]!.id;
-    select.dispatchEvent(new Event('change', { bubbles: true }));
+    // Open custom model selector popover
+    const trigger = container.querySelector(
+      'button[aria-haspopup="listbox"]',
+    )!;
+    trigger.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 0));
+
+    const options = Array.from(container.querySelectorAll('[role="option"]'));
+    expect(options.length).toBe(2);
+
+    const llamaOption = options.find((el) =>
+      el.textContent?.includes('Llama 3.2 3B'),
+    )!;
+    llamaOption.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     expect(onSelectModel).toHaveBeenCalledWith('@cf/meta/llama-3.2-3b-instruct');
 
     const themeBtn = container.querySelector('button[aria-label="Toggle theme"]')!;

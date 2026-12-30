@@ -332,15 +332,29 @@ export class TelegramClient {
     for (let idx = 0; idx < chunks.length; idx++) {
       const isFirst = idx === 0;
       const isLast = idx === chunks.length - 1;
-      lastMessage = await this.sendMessage({
+      const basePayload: SendMessageParams = {
         chat_id: chatId,
         text: chunks[idx]!,
         ...(messageThreadId ? { message_thread_id: messageThreadId } : {}),
         ...(isFirst && replyToMessageId
           ? { reply_parameters: { message_id: replyToMessageId } }
           : {}),
-        ...(isLast && replyMarkup ? { reply_markup: replyMarkup } : {}),
-      });
+      };
+
+      if (isLast && replyMarkup) {
+        try {
+          lastMessage = await this.sendMessage({
+            ...basePayload,
+            reply_markup: replyMarkup,
+          });
+        } catch {
+          // If reply_markup itself caused a Telegram rejection (e.g. INLINE_BOT_REQUIRED),
+          // retry without markup so the message is still delivered cleanly.
+          lastMessage = await this.sendMessage(basePayload);
+        }
+      } else {
+        lastMessage = await this.sendMessage(basePayload);
+      }
     }
 
     return {

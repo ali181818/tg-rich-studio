@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { AI_MODELS, isSupportedModelId } from '../ai/models';
 import { runSlowPath } from '../ai/slowPath';
 import { buildMessageActionKeyboard, resolveWebAppUrl } from '../bot/keyboards';
-import { isPublicMode, requireWebAppAuth } from '../middleware/auth';
+import { isPublicMode, requireWebAppAuth, resolveSecret } from '../middleware/auth';
 import {
   detectRtl,
   parseMarkdownToRichMessage,
@@ -16,6 +16,7 @@ import {
   saveDraft,
   updateUserPreferences,
 } from '../storage/kv';
+import { ensureTelegramBootstrapped } from '../telegram/bootstrap';
 import { TelegramClient } from '../telegram/client';
 import type { AiAction, AppVariables, Env, ProcessingMode } from '../types';
 
@@ -50,10 +51,12 @@ apiRoutes.get('/bootstrap', async (c) => {
       ? startParam.slice(6)
       : undefined);
 
-  const [preferences, quota, draft] = await Promise.all([
+  const requestOrigin = new URL(c.req.url).origin;
+  const [preferences, quota, draft, bootstrapResult] = await Promise.all([
     getUserPreferences(c.env, user.id),
     getQuotaSnapshot(c.env),
     draftId ? getDraft(c.env, draftId, user.id) : Promise.resolve(null),
+    ensureTelegramBootstrapped(c.env, requestOrigin).catch(() => null),
   ]);
 
   return c.json({
@@ -63,6 +66,18 @@ apiRoutes.get('/bootstrap', async (c) => {
     quota,
     accessMode: isPublicMode(c.env.ALLOWED_CHAT_IDS) ? 'public' : 'private',
     draft,
+    telegramBot:
+      bootstrapResult && bootstrapResult.ok
+        ? {
+            configured: true,
+            botUsername: bootstrapResult.state.botUsername ?? null,
+            webhookUrl: bootstrapResult.state.webhookUrl,
+          }
+        : {
+            configured: false,
+            botUsername: null,
+            webhookUrl: null,
+          },
   });
 });
 
@@ -292,7 +307,8 @@ apiRoutes.post('/send', async (c) => {
       ? buildMessageActionKeyboard(draft.id, 'fast', studioUrl)
       : undefined;
 
-  const client = new TelegramClient(c.env.BOT_TOKEN);
+  const botToken = await resolveSecret(c.env.BOT_TOKEN);
+  const client = new TelegramClient(botToken);
   try {
     const sent = await client.sendRichMessageWithFallback({
       chat_id: user.id,

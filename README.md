@@ -79,8 +79,10 @@ You **do not** need to edit `wrangler.toml` or manually provision KV namespaces.
 2. Select this repository.
 3. Keep the default deploy command (`npx wrangler deploy`) — `wrangler.toml` automatically compiles the Mini App (`npm run build:webapp`), provisions and binds the **KV** namespace, binds **Workers AI**, and deploys everything together.
 
-### 3. Configure Variables & Secrets in Cloudflare Dashboard
-Go to your Worker → **Settings** → **Variables and Secrets** and add:
+### 3. Configure Runtime Variables & Secrets in Cloudflare Dashboard
+Go to your Worker → **Settings** → **Variables and Secrets** *(Runtime)* — **NOT** *Settings → Build → Variables and secrets* (Build variables are only exposed during compilation and are invisible to the running Worker!).
+
+Add your values and click **Deploy** to publish them:
 
 | Name | Type | Required | Description |
 | :--- | :--- | :---: | :--- |
@@ -93,6 +95,8 @@ Go to your Worker → **Settings** → **Variables and Secrets** and add:
 | `CF_ACCOUNT_ID` | Text | Optional | Cloudflare Account ID for live GraphQL Analytics Neuron sync |
 | `CF_API_TOKEN` | **Secret** | Optional | Cloudflare API Token (*Account Analytics: Read*) paired with `CF_ACCOUNT_ID` |
 
+> **Important:** After deploying, open `https://<your-worker>.workers.dev/health` to verify `"hasBotToken": true` and `"telegram": { "configured": true }`. If `hasBotToken` is `false`, move `BOT_TOKEN` from **Build → Variables and secrets** into **Settings → Variables and Secrets** (Runtime) and click **Deploy**.
+>
 > Because `wrangler.toml` sets `keep_vars = true` and omits `[vars]`, all parameters you configure in the Cloudflare Dashboard are permanently preserved across every GitHub push.
 
 ### 4. Activate Your Bot (1 Click)

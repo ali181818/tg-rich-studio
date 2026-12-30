@@ -1,9 +1,10 @@
+import { MISSING_BOT_TOKEN_MESSAGE, resolveSecret } from '../middleware/auth';
 import type { Env } from '../types';
 import { TelegramClient } from './client';
 import type { BotCommand } from './types';
 
 const BOOTSTRAP_KV_KEY = 'system:telegram_bootstrap';
-const BOOTSTRAP_SCHEMA_VERSION = 'v1';
+const BOOTSTRAP_SCHEMA_VERSION = 'v2';
 
 export const BOT_COMMANDS: readonly BotCommand[] = [
   { command: 'start', description: 'Welcome & open Rich Studio' },
@@ -22,6 +23,7 @@ export interface TelegramBootstrapState {
   webhookUrl: string;
   menuButtonUrl: string;
   botUsername?: string;
+  supportsInlineQueries?: boolean;
   configuredAt: string;
 }
 
@@ -70,7 +72,11 @@ export async function getBootstrapState(
 ): Promise<TelegramBootstrapState | null> {
   try {
     const raw = await kv.get(BOOTSTRAP_KV_KEY, 'json');
-    if (raw && typeof raw === 'object' && typeof (raw as TelegramBootstrapState).fingerprint === 'string') {
+    if (
+      raw &&
+      typeof raw === 'object' &&
+      typeof (raw as TelegramBootstrapState).fingerprint === 'string'
+    ) {
       return raw as TelegramBootstrapState;
     }
   } catch {
@@ -98,12 +104,12 @@ export async function ensureTelegramBootstrapped(
   requestOrigin?: string,
   options?: { force?: boolean; client?: TelegramClient },
 ): Promise<BootstrapResult> {
-  const botToken = env.BOT_TOKEN?.trim();
+  const botToken = await resolveSecret(env.BOT_TOKEN);
   if (!botToken) {
     return {
       ok: false,
       skipped: true,
-      reason: 'BOT_TOKEN secret is not configured in the Cloudflare Dashboard.',
+      reason: MISSING_BOT_TOKEN_MESSAGE,
     };
   }
 
@@ -113,11 +119,12 @@ export async function ensureTelegramBootstrapped(
     return {
       ok: false,
       skipped: true,
-      reason: 'An HTTPS Worker URL is required to register the Telegram webhook and Mini App.',
+      reason:
+        'An HTTPS Worker URL is required to register the Telegram webhook and Mini App.',
     };
   }
 
-  const webhookSecret = env.WEBHOOK_SECRET?.trim() || undefined;
+  const webhookSecret = (await resolveSecret(env.WEBHOOK_SECRET)) || undefined;
   const fingerprint = await computeBootstrapFingerprint(
     origin,
     botToken,
@@ -156,6 +163,7 @@ export async function ensureTelegramBootstrapped(
       webhookUrl,
       menuButtonUrl: origin,
       ...(me.username ? { botUsername: me.username } : {}),
+      supportsInlineQueries: Boolean(me.supports_inline_queries),
       configuredAt: new Date().toISOString(),
     };
 

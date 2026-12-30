@@ -7,7 +7,7 @@ import {
   renderQuotaBar,
 } from '../quota/neuronTracker';
 import { getUserPreferences } from '../storage/kv';
-import { getCachedBotUsername } from '../telegram/bootstrap';
+import { getBootstrapState, getCachedBotUsername } from '../telegram/bootstrap';
 import type { TelegramClient } from '../telegram/client';
 import type { Env, ProcessingMode } from '../types';
 import {
@@ -179,13 +179,19 @@ export async function handleStartCommand(
   requestOrigin?: string,
   messageThreadId?: number,
 ): Promise<void> {
-  const html = await buildStartRichHtml(env, userId);
+  const [html, bootstrapState] = await Promise.all([
+    buildStartRichHtml(env, userId),
+    getBootstrapState(env.KV),
+  ]);
   const webAppUrl = resolveWebAppUrl(env, requestOrigin);
   await client.sendRichMessageWithFallback({
     chat_id: chatId,
     message_thread_id: messageThreadId,
     rich_message: { html },
-    reply_markup: buildStartKeyboard(webAppUrl),
+    reply_markup: buildStartKeyboard(
+      webAppUrl,
+      Boolean(bootstrapState?.supportsInlineQueries),
+    ),
   });
 }
 

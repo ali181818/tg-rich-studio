@@ -1,10 +1,32 @@
 import type { MiddlewareHandler } from 'hono';
-import type { AppVariables, Env, WebAppUser } from '../types';
+import type { AppVariables, Env, SecretBinding, WebAppUser } from '../types';
 
 export const UNAUTHORIZED_MESSAGE =
   '⛔ Unauthorized access. This bot is private.';
 
+export const MISSING_BOT_TOKEN_MESSAGE =
+  'Server BOT_TOKEN is not configured at runtime. Add BOT_TOKEN under Cloudflare Worker → Settings → Variables and Secrets (not Build → Variables and secrets) and deploy.';
+
 const DEFAULT_INIT_DATA_MAX_AGE_SECONDS = 86_400; // 24 hours
+
+/**
+ * Resolves either a standard Cloudflare Worker secret string or a Secrets Store binding (`{ get() }`).
+ */
+export async function resolveSecret(
+  value?: SecretBinding,
+): Promise<string> {
+  if (!value) return '';
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'object' && typeof value.get === 'function') {
+    try {
+      const resolved = await value.get();
+      return typeof resolved === 'string' ? resolved.trim() : '';
+    } catch {
+      return '';
+    }
+  }
+  return '';
+}
 
 /**
  * Parses comma-separated Telegram user/chat IDs from ALLOWED_CHAT_IDS.
@@ -143,7 +165,7 @@ export async function verifyTelegramInitData(
     return { ok: false, reason: 'Missing Telegram initData.' };
   }
   if (!botToken || !botToken.trim()) {
-    return { ok: false, reason: 'Server BOT_TOKEN is not configured.' };
+    return { ok: false, reason: MISSING_BOT_TOKEN_MESSAGE };
   }
 
   const params = new URLSearchParams(initData);
@@ -251,7 +273,8 @@ export const requireWebAppAuth: MiddlewareHandler<{
   Variables: AppVariables;
 }> = async (c, next) => {
   const initData = extractInitDataHeader(c.req.raw);
-  const verified = await verifyTelegramInitData(initData, c.env.BOT_TOKEN);
+  const botToken = await resolveSecret(c.env.BOT_TOKEN);
+  const verified = await verifyTelegramInitData(initData, botToken);
 
   if (!verified.ok) {
     return c.json(

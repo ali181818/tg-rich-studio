@@ -9,16 +9,18 @@ export type {
   WebAppUser,
 } from './shared/types';
 
+export type SecretBinding = string | { get(): Promise<string> };
+
 export interface Env {
   AI: Ai;
   KV: KVNamespace;
   ASSETS: Fetcher;
 
-  // Required secret
-  BOT_TOKEN: string;
+  // Required secret (supports standard Worker secret string or Secrets Store binding)
+  BOT_TOKEN?: SecretBinding;
 
   // Optional security & access control
-  WEBHOOK_SECRET?: string;
+  WEBHOOK_SECRET?: SecretBinding;
   ALLOWED_CHAT_IDS?: string;
 
   // Configuration variables
@@ -29,7 +31,7 @@ export interface Env {
 
   // Optional Cloudflare GraphQL Analytics sync
   CF_ACCOUNT_ID?: string;
-  CF_API_TOKEN?: string;
+  CF_API_TOKEN?: SecretBinding;
 }
 
 export interface AppVariables {

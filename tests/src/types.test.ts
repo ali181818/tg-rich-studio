@@ -6,13 +6,14 @@ import type {
   Env,
   ProcessingMode,
   RichValidationStats,
+  SecretBinding,
   UserPreferences,
   WebAppUser,
 } from '../../src/types';
 
 describe('src/types.ts', () => {
   it('re-exports shared domain types and defines Cloudflare Worker Env bindings', () => {
-    expectTypeOf<Env['BOT_TOKEN']>().toBeString();
+    expectTypeOf<Env['BOT_TOKEN']>().toEqualTypeOf<SecretBinding | undefined>();
     expectTypeOf<Env['ALLOWED_CHAT_IDS']>().toEqualTypeOf<string | undefined>();
     expectTypeOf<AppVariables['telegramUser']>().toEqualTypeOf<WebAppUser>();
 

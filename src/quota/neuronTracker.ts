@@ -1,4 +1,5 @@
 import { calculateNeurons } from '../ai/models';
+import { resolveSecret } from '../middleware/auth';
 import type { Env } from '../types';
 
 export const DEFAULT_DAILY_NEURON_LIMIT = 10_000;
@@ -202,7 +203,7 @@ export async function fetchCloudflareAnalyticsNeurons(
   bypassCache = false,
 ): Promise<number | null> {
   const accountId = env.CF_ACCOUNT_ID?.trim();
-  const apiToken = env.CF_API_TOKEN?.trim();
+  const apiToken = await resolveSecret(env.CF_API_TOKEN);
   if (!accountId || !apiToken) {
     return null;
   }

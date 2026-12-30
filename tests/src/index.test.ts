@@ -59,11 +59,14 @@ describe('src/index.ts', () => {
       status: string;
       accessMode: string;
       defaultModel: string;
+      config: { hasBotToken: boolean; hasKv: boolean; hasAi: boolean };
       telegram: { configured: boolean; botUsername: string };
     };
     expect(body.status).toBe('ok');
     expect(body.accessMode).toBe('public');
     expect(body.defaultModel).toBe('@cf/google/gemma-4-26b-a4b-it');
+    expect(body.config.hasBotToken).toBe(true);
+    expect(body.config.hasKv).toBe(true);
     expect(body.telegram.configured).toBe(true);
     expect(body.telegram.botUsername).toBe('rich_bot');
   });

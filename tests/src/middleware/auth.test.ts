@@ -7,6 +7,7 @@ import {
   isPublicMode,
   parseAllowedChatIds,
   requireWebAppAuth,
+  resolveSecret,
   timingSafeEqual,
   verifyTelegramInitData,
   verifyWebhookSecret,
@@ -81,7 +82,7 @@ describe('src/middleware/auth.ts', () => {
     expect(isAuthorizedId(allowlist, [undefined, null])).toBe(false);
   });
 
-  it('performs constant-time comparison and webhook secret verification', () => {
+  it('performs constant-time comparison, webhook secret verification, and secret resolution', async () => {
     expect(timingSafeEqual('abc', 'abc')).toBe(true);
     expect(timingSafeEqual('abc', 'abd')).toBe(false);
     expect(timingSafeEqual('abc', 'abcd')).toBe(false);
@@ -91,6 +92,12 @@ describe('src/middleware/auth.ts', () => {
     expect(verifyWebhookSecret('my-secret-token', 'my-secret-token')).toBe(true);
     expect(verifyWebhookSecret('wrong-token', 'my-secret-token')).toBe(false);
     expect(verifyWebhookSecret(null, 'my-secret-token')).toBe(false);
+
+    expect(await resolveSecret('  raw-token  ')).toBe('raw-token');
+    expect(await resolveSecret({ get: async () => 'store-secret' })).toBe(
+      'store-secret',
+    );
+    expect(await resolveSecret(undefined)).toBe('');
   });
 
   it('extracts initData from X-Telegram-Init-Data or Authorization tma header', () => {

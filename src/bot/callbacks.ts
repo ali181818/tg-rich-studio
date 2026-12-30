@@ -8,6 +8,7 @@ import {
   buildModeRichHtml,
   buildModelRichHtml,
   buildQuotaRichHtml,
+  handleHelpCommand,
 } from './commands';
 import {
   buildModeKeyboard,
@@ -97,6 +98,12 @@ export async function handleCallbackQuery(
   }
 
   // 3. Menu navigation callbacks
+  if (data === 'menu:help' && chatId) {
+    await handleHelpCommand(client, chatId, messageThreadId);
+    await client.answerCallbackQuery({ callback_query_id: callback.id });
+    return;
+  }
+
   if (data === 'menu:mode' && chatId) {
     const { html, mode } = await buildModeRichHtml(env, userId);
     await client.sendRichMessageWithFallback({

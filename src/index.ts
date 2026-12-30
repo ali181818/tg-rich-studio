@@ -3,7 +3,9 @@ import { resolveDefaultModelId } from './ai/models';
 import { apiRoutes } from './api/routes';
 import { handleTelegramUpdate } from './bot/handlers';
 import {
+  MISSING_BOT_TOKEN_MESSAGE,
   isPublicMode,
+  resolveSecret,
   verifyWebhookSecret,
 } from './middleware/auth';
 import { ensureTelegramBootstrapped } from './telegram/bootstrap';
@@ -46,18 +48,30 @@ function extractSetupSecret(req: Request, querySecret?: string): string | null {
 // Health check endpoint — also performs idempotent auto-bootstrap on first HTTPS call
 app.get('/health', async (c) => {
   const requestOrigin = new URL(c.req.url).origin;
-  const bootstrap = await ensureTelegramBootstrapped(c.env, requestOrigin);
+  const [botToken, webhookSecret, bootstrap] = await Promise.all([
+    resolveSecret(c.env.BOT_TOKEN),
+    resolveSecret(c.env.WEBHOOK_SECRET),
+    ensureTelegramBootstrapped(c.env, requestOrigin),
+  ]);
 
   return c.json({
     status: 'ok',
     service: 'tg-rich-studio',
     accessMode: isPublicMode(c.env.ALLOWED_CHAT_IDS) ? 'public' : 'private',
     defaultModel: resolveDefaultModelId(c.env.DEFAULT_MODEL),
+    config: {
+      hasBotToken: Boolean(botToken),
+      hasWebhookSecret: Boolean(webhookSecret),
+      hasAllowedChatIds: !isPublicMode(c.env.ALLOWED_CHAT_IDS),
+      hasKv: Boolean(c.env.KV),
+      hasAi: Boolean(c.env.AI),
+    },
     telegram: bootstrap.ok
       ? {
           configured: true,
           alreadyConfigured: bootstrap.alreadyConfigured,
           botUsername: bootstrap.state.botUsername ?? null,
+          supportsInlineQueries: Boolean(bootstrap.state.supportsInlineQueries),
           webhookUrl: bootstrap.state.webhookUrl,
           menuButtonUrl: bootstrap.state.menuButtonUrl,
           configuredAt: bootstrap.state.configuredAt,
@@ -73,20 +87,26 @@ app.get('/health', async (c) => {
 // Zero-touch Telegram setup endpoint (auto-registers Webhook, Commands & Rich Studio Menu Button)
 app.on(['GET', 'POST'], '/setup', async (c) => {
   const force = c.req.method === 'POST' || c.req.query('force') === '1';
+  const expectedWebhookSecret = await resolveSecret(c.env.WEBHOOK_SECRET);
 
   // Require WEBHOOK_SECRET when forcing a re-sync if WEBHOOK_SECRET is configured
-  if (force && c.env.WEBHOOK_SECRET?.trim()) {
+  if (force && expectedWebhookSecret) {
     const provided = extractSetupSecret(c.req.raw, c.req.query('secret'));
-    if (!verifyWebhookSecret(provided, c.env.WEBHOOK_SECRET)) {
+    if (!verifyWebhookSecret(provided, expectedWebhookSecret)) {
       return c.json(
-        { error: 'Invalid setup secret. Pass WEBHOOK_SECRET via X-Setup-Secret header.' },
+        {
+          error:
+            'Invalid setup secret. Pass WEBHOOK_SECRET via X-Setup-Secret header.',
+        },
         401,
       );
     }
   }
 
   const requestOrigin = new URL(c.req.url).origin;
-  const result = await ensureTelegramBootstrapped(c.env, requestOrigin, { force });
+  const result = await ensureTelegramBootstrapped(c.env, requestOrigin, {
+    force,
+  });
 
   if (!result.ok) {
     return c.json(
@@ -106,6 +126,7 @@ app.on(['GET', 'POST'], '/setup', async (c) => {
     accessMode: isPublicMode(c.env.ALLOWED_CHAT_IDS) ? 'public' : 'private',
     defaultModel: resolveDefaultModelId(c.env.DEFAULT_MODEL),
     botUsername: result.state.botUsername ?? null,
+    supportsInlineQueries: Boolean(result.state.supportsInlineQueries),
     webhookUrl: result.state.webhookUrl,
     menuButtonUrl: result.state.menuButtonUrl,
     configuredAt: result.state.configuredAt,
@@ -114,9 +135,16 @@ app.on(['GET', 'POST'], '/setup', async (c) => {
 
 // Telegram Bot Webhook endpoint (verifies optional WEBHOOK_SECRET header)
 app.post('/webhook', async (c) => {
+  const expectedWebhookSecret = await resolveSecret(c.env.WEBHOOK_SECRET);
   const secretHeader = c.req.header('X-Telegram-Bot-Api-Secret-Token');
-  if (!verifyWebhookSecret(secretHeader, c.env.WEBHOOK_SECRET)) {
+  if (!verifyWebhookSecret(secretHeader, expectedWebhookSecret)) {
     return c.json({ error: 'Invalid webhook secret token.' }, 401);
+  }
+
+  const botToken = await resolveSecret(c.env.BOT_TOKEN);
+  if (!botToken) {
+    console.error(MISSING_BOT_TOKEN_MESSAGE);
+    return c.json({ error: MISSING_BOT_TOKEN_MESSAGE }, 500);
   }
 
   let update: TelegramUpdate;
@@ -126,7 +154,7 @@ app.post('/webhook', async (c) => {
     return c.json({ error: 'Invalid JSON update payload.' }, 400);
   }
 
-  const client = new TelegramClient(c.env.BOT_TOKEN);
+  const client = new TelegramClient(botToken);
   const requestOrigin = new URL(c.req.url).origin;
 
   const task = handleTelegramUpdate(c.env, client, update, requestOrigin).catch(
@@ -149,7 +177,7 @@ app.route('/api', apiRoutes);
 
 // Serve Telegram Mini App static assets (built from webapp/ into public/)
 app.all('*', async (c) => {
-  if (c.req.method === 'GET' && c.req.path === '/' && c.env.BOT_TOKEN?.trim()) {
+  if (c.req.method === 'GET' && c.req.path === '/') {
     const requestOrigin = new URL(c.req.url).origin;
     const bootstrapTask = ensureTelegramBootstrapped(c.env, requestOrigin).catch(
       () => {},

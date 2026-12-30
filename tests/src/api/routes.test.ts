@@ -74,15 +74,24 @@ describe('src/api/routes.ts', () => {
       response: '<h1>Structured</h1><p>AI output</p>',
       usage: { prompt_tokens: 300, completion_tokens: 120 },
     });
-    globalThis.fetch = vi.fn().mockResolvedValue(
-      new Response(
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      if (url.includes('/getMe')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            result: { id: 1, is_bot: true, first_name: 'Studio', username: 'studio_bot' },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
         JSON.stringify({
           ok: true,
           result: { message_id: 88, chat: { id: 111, type: 'private' }, date: 1 },
         }),
         { status: 200 },
-      ),
-    ) as unknown as typeof fetch;
+      );
+    }) as unknown as typeof fetch;
   });
 
   afterEach(() => {

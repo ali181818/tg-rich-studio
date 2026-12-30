@@ -30,6 +30,7 @@ export function resolveWebAppUrl(
 
 export function buildStartKeyboard(
   webAppUrl: string | null,
+  supportsInlineQueries = false,
 ): InlineKeyboardMarkup {
   const rows: InlineKeyboardButton[][] = [];
 
@@ -49,7 +50,12 @@ export function buildStartKeyboard(
 
   rows.push([
     { text: '📊 Daily Neuron Quota', callback_data: 'menu:quota' },
-    { text: '⚡ Try Inline Mode', switch_inline_query_current_chat: '# Hello **Telegram**!' },
+    supportsInlineQueries
+      ? {
+          text: '⚡ Try Inline Mode',
+          switch_inline_query_current_chat: '# Hello **Telegram**!',
+        }
+      : { text: '📖 Formatting Guide', callback_data: 'menu:help' },
   ]);
 
   return { inline_keyboard: rows };

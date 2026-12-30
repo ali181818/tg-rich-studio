@@ -22,6 +22,11 @@ describe('src/bot/keyboards.ts', () => {
   it('builds Start, Mode, Model, Quota, and Message Action inline keyboards', () => {
     const startKb = buildStartKeyboard('https://bot.workers.dev');
     expect(startKb.inline_keyboard[0]![0]!.web_app?.url).toBe('https://bot.workers.dev');
+    // Defaults safely to Formatting Guide callback when inline mode is not enabled
+    expect(startKb.inline_keyboard[2]![1]!.callback_data).toBe('menu:help');
+
+    const inlineStartKb = buildStartKeyboard('https://bot.workers.dev', true);
+    expect(inlineStartKb.inline_keyboard[2]![1]!.switch_inline_query_current_chat).toBeTruthy();
 
     const modeKb = buildModeKeyboard('fast');
     expect(modeKb.inline_keyboard[1]![0]!.text).toContain('✅');
