@@ -28,10 +28,10 @@ export function TelegramPreview({
   const charPct = Math.min(100, (validation.charCount / validation.maxChars) * 100);
 
   return (
-    <div class="flex h-full flex-col">
+    <div class="flex h-full min-h-0 flex-col overflow-hidden">
       {/* Validation Telemetry Bar */}
       <div
-        class="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 text-[11px]"
+        class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-2 text-[11px]"
         style={{
           borderColor: 'var(--tg-border)',
           backgroundColor: 'color-mix(in srgb, var(--tg-secondary-bg) 55%, var(--tg-bg))',
@@ -94,7 +94,7 @@ export function TelegramPreview({
       </div>
 
       {/* Subtle Char Capacity Hairline */}
-      <div class="h-0.5 w-full" style={{ backgroundColor: 'var(--tg-border)' }}>
+      <div class="h-0.5 w-full shrink-0" style={{ backgroundColor: 'var(--tg-border)' }}>
         <div
           class={`h-full transition-all ${
             validation.valid
@@ -109,7 +109,7 @@ export function TelegramPreview({
 
       {/* Errors / Warnings */}
       {(validation.errors.length > 0 || validation.warnings.length > 0) && (
-        <div class="space-y-1 px-3 pt-2">
+        <div class="shrink-0 space-y-1 px-3 pt-2">
           {validation.errors.map((err, i) => (
             <div
               key={i}
@@ -131,7 +131,7 @@ export function TelegramPreview({
 
       {/* Telegram Chat Canvas Mockup */}
       <div
-        class="flex-1 overflow-y-auto p-3.5 sm:p-5"
+        class="studio-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain p-3.5 pb-12 sm:p-5"
         style={{ backgroundColor: 'var(--tg-chat-bg)' }}
       >
         <div

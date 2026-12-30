@@ -84,6 +84,15 @@ describe('src/api/routes.ts', () => {
           { status: 200 },
         );
       }
+      if (url.includes('/savePreparedInlineMessage')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            result: { id: 'prep_msg_001', expiration_date: 1900000000 },
+          }),
+          { status: 200 },
+        );
+      }
       return new Response(
         JSON.stringify({
           ok: true,
@@ -200,5 +209,31 @@ describe('src/api/routes.ts', () => {
       env,
     );
     expect(draftRes.status).toBe(200);
+
+    // Hybrid Inline Prepare (>256 chars)
+    const longContent = `# Long Document\n\n${'Detailed content line. '.repeat(30)}`;
+    const prepRes = await app.request(
+      '/api/inline/prepare',
+      {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          text: longContent,
+          direction: 'auto',
+        }),
+      },
+      env,
+    );
+    expect(prepRes.status).toBe(200);
+    const prepBody = (await prepRes.json()) as {
+      ok: boolean;
+      draftId: string;
+      inlineQuery: string;
+      preparedMessageId: string | null;
+    };
+    expect(prepBody.ok).toBe(true);
+    expect(prepBody.inlineQuery).toBe(`draft:${prepBody.draftId}`);
+    expect(prepBody.inlineQuery.length).toBeLessThan(32);
+    expect(prepBody.preparedMessageId).toBe('prep_msg_001');
   });
 });

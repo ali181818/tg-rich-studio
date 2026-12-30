@@ -11,8 +11,11 @@ import { Toolbar, type DirectionMode } from './components/Toolbar';
 import {
   applyTelegramTheme,
   getInitialDraftId,
+  getInitialPrefillText,
   getTelegramWebApp,
+  isInlineLaunchMode,
   isInsideTelegram,
+  shareHybridInlineResult,
   triggerHaptic,
 } from './telegram';
 
@@ -117,6 +120,7 @@ export function App() {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const [inTelegram] = useState(() => isInsideTelegram());
+  const [inlineMode, setInlineMode] = useState(() => isInlineLaunchMode());
   const [themeScheme, setThemeScheme] = useState<'light' | 'dark'>(() =>
     applyTelegramTheme(),
   );
@@ -125,7 +129,12 @@ export function App() {
   );
 
   const [activeTab, setActiveTab] = useState<'write' | 'preview'>('write');
-  const [editorText, setEditorText] = useState<string>(SAMPLE_EN);
+  const [editorText, setEditorText] = useState<string>(() => {
+    const prefill = getInitialPrefillText();
+    if (prefill) return prefill;
+    // Start with a clean editor when opened specifically to compose an inline message
+    return isInlineLaunchMode() ? '' : SAMPLE_EN;
+  });
   const [previousTextBeforeAi, setPreviousTextBeforeAi] = useState<string | null>(
     null,
   );
@@ -367,20 +376,91 @@ export function App() {
     }
   };
 
-  // Keep latest send handler in a ref so Telegram MainButton listener never goes stale
-  const sendHandlerRef = useRef(handleSendToChat);
-  sendHandlerRef.current = handleSendToChat;
+  const handleShareInline = async () => {
+    if (sending) return;
+    if (!preview.validation.valid || !preview.html.trim()) {
+      triggerHaptic('error');
+      showToast(
+        'error',
+        preview.validation.errors[0] ?? 'Cannot share an empty or invalid RichMessage.',
+      );
+      return;
+    }
+    if (!inTelegram) {
+      showToast(
+        'info',
+        'Open Rich Studio inside Telegram to share long RichMessages (>256 chars) into any chat.',
+      );
+      return;
+    }
+
+    setSending(true);
+    const mainBtn = getTelegramWebApp()?.MainButton;
+    mainBtn?.showProgress(false);
+
+    try {
+      const prepared = await studioApi.prepareInlineShare({
+        text: editorText,
+        html: preview.html,
+        direction,
+      });
+
+      const outcome = await shareHybridInlineResult(
+        prepared.preparedMessageId,
+        prepared.inlineQuery,
+      );
+
+      if (outcome === 'shared') {
+        triggerHaptic('success');
+        showToast('success', '✨ RichMessage shared to your selected chat!');
+      } else if (outcome === 'switched') {
+        triggerHaptic('success');
+        showToast(
+          'info',
+          `Switched to Inline Mode (${prepared.inlineQuery}) — pick a chat to send!`,
+        );
+      } else if (outcome === 'cancelled') {
+        showToast('info', 'Share cancelled. Your draft is still ready here.');
+      } else {
+        showToast(
+          'info',
+          `Ready to share! Type "@bot ${prepared.inlineQuery}" in any chat.`,
+        );
+      }
+    } catch (err) {
+      triggerHaptic('error');
+      showToast(
+        'error',
+        err instanceof Error ? err.message : 'Failed to prepare inline share.',
+      );
+    } finally {
+      mainBtn?.hideProgress();
+      setSending(false);
+    }
+  };
+
+  // Keep latest primary action handler in a ref so Telegram MainButton listener never goes stale
+  const primaryActionRef = useRef(handleSendToChat);
+  primaryActionRef.current = inlineMode ? handleShareInline : handleSendToChat;
 
   useEffect(() => {
     const mainBtn = getTelegramWebApp()?.MainButton;
     if (!mainBtn || !inTelegram || forbiddenMessage) return;
 
     const onClick = () => {
-      void sendHandlerRef.current();
+      void primaryActionRef.current();
     };
 
+    const buttonLabel = sending
+      ? inlineMode
+        ? 'Preparing Inline Share…'
+        : 'Sending RichMessage…'
+      : inlineMode
+        ? '📤 Share RichMessage to Any Chat'
+        : 'Send RichMessage to Chat';
+
     mainBtn.setParams({
-      text: sending ? 'Sending RichMessage…' : 'Send RichMessage to Chat',
+      text: buttonLabel,
       is_visible: true,
       is_active: preview.validation.valid && !sending && activeAiAction === null,
     });
@@ -389,7 +469,14 @@ export function App() {
     return () => {
       mainBtn.offClick(onClick);
     };
-  }, [inTelegram, forbiddenMessage, preview.validation.valid, sending, activeAiAction]);
+  }, [
+    inTelegram,
+    inlineMode,
+    forbiddenMessage,
+    preview.validation.valid,
+    sending,
+    activeAiAction,
+  ]);
 
   // --- Unauthorized Private Bot Screen ---
   if (forbiddenMessage) {
@@ -423,7 +510,10 @@ export function App() {
   }
 
   return (
-    <div class="flex h-full min-h-screen flex-col">
+    <div
+      class="flex h-dvh flex-col overflow-hidden"
+      style={{ height: 'var(--tg-viewport-stable-height, 100dvh)' }}
+    >
       <Header
         models={models}
         selectedModel={selectedModel}
@@ -444,6 +534,42 @@ export function App() {
         lastCostLabel={lastCostLabel}
       />
 
+      {/* Hybrid Inline Mode Banner / Quick Destination Toggle */}
+      <div
+        class="shrink-0 border-b px-3 py-1.5"
+        style={{
+          backgroundColor: inlineMode
+            ? 'color-mix(in srgb, var(--tg-accent) 12%, var(--tg-bg))'
+            : 'color-mix(in srgb, var(--tg-secondary-bg) 45%, var(--tg-bg))',
+          borderColor: 'var(--tg-border)',
+        }}
+      >
+        <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 text-[11px]">
+          <span style={{ color: inlineMode ? 'var(--tg-accent)' : 'var(--tg-hint)' }}>
+            {inlineMode
+              ? '🔗 Hybrid Inline Mode · Bypass 256-char inline cap & share up to 32,768 chars into any chat'
+              : '💬 Direct Chat Mode · Or share up to 32,768 chars into any group/channel via Inline Share'}
+          </span>
+          <div class="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic('selection');
+                setInlineMode((v) => !v);
+              }}
+              class="cursor-pointer rounded-md border px-2 py-0.5 font-semibold transition"
+              style={{
+                backgroundColor: 'var(--tg-bg)',
+                borderColor: 'var(--tg-border)',
+                color: 'var(--tg-text)',
+              }}
+            >
+              {inlineMode ? 'Switch to Bot DM' : '📤 Share to Any Chat (256+ ch)'}
+            </button>
+          </div>
+        </div>
+      </div>
+
       {/* Toast Notification */}
       {toast && (
         <div class="fixed bottom-20 left-1/2 z-50 w-[92%] max-w-md -translate-x-1/2 lg:bottom-6">
@@ -463,7 +589,7 @@ export function App() {
 
       {/* Mobile Tab Bar (Hidden on desktop split-view) */}
       <div
-        class="flex border-b px-3 py-1.5 lg:hidden"
+        class="flex shrink-0 border-b px-3 py-1.5 lg:hidden"
         style={{
           backgroundColor: 'var(--tg-bg)',
           borderColor: 'var(--tg-border)',
@@ -515,10 +641,10 @@ export function App() {
       </div>
 
       {/* Main Dual-Pane (Desktop) / Tabbed (Mobile) Workspace */}
-      <main class="mx-auto grid w-full max-w-6xl flex-1 grid-cols-1 overflow-hidden lg:grid-cols-2">
+      <main class="mx-auto grid min-h-0 w-full max-w-6xl flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] overflow-hidden lg:grid-cols-2">
         {/* Editor Pane */}
         <section
-          class={`flex flex-col border-e ${
+          class={`flex min-h-0 flex-col overflow-hidden border-e ${
             activeTab === 'write' ? 'flex' : 'hidden lg:flex'
           }`}
           style={{
@@ -526,22 +652,24 @@ export function App() {
             borderColor: 'var(--tg-border)',
           }}
         >
-          <Toolbar
-            textareaRef={textareaRef}
-            value={editorText}
-            onChange={(val) => {
-              setEditorText(val);
-              setIsAiOutput(false);
-            }}
-            direction={direction}
-            onDirectionChange={setDirection}
-            onLoadSample={(lang) => {
-              triggerHaptic('light');
-              setEditorText(lang === 'fa' ? SAMPLE_FA : SAMPLE_EN);
-              setIsAiOutput(false);
-              setPreviousTextBeforeAi(null);
-            }}
-          />
+          <div class="shrink-0">
+            <Toolbar
+              textareaRef={textareaRef}
+              value={editorText}
+              onChange={(val) => {
+                setEditorText(val);
+                setIsAiOutput(false);
+              }}
+              direction={direction}
+              onDirectionChange={setDirection}
+              onLoadSample={(lang) => {
+                triggerHaptic('light');
+                setEditorText(lang === 'fa' ? SAMPLE_FA : SAMPLE_EN);
+                setIsAiOutput(false);
+                setPreviousTextBeforeAi(null);
+              }}
+            />
+          </div>
 
           <textarea
             ref={textareaRef}
@@ -553,7 +681,7 @@ export function App() {
             }}
             placeholder="Write raw notes, Markdown, tables, or <details> sections here…"
             spellcheck={false}
-            class="min-h-[340px] w-full flex-1 resize-none p-4 font-mono text-[13.5px] leading-relaxed outline-none"
+            class="studio-scroll min-h-0 w-full flex-1 resize-none overflow-y-auto overscroll-contain p-4 pb-10 font-mono text-[13.5px] leading-relaxed outline-none"
             style={{
               backgroundColor: 'var(--tg-bg)',
               color: 'var(--tg-text)',
@@ -563,7 +691,7 @@ export function App() {
 
         {/* Live Telegram Preview Pane */}
         <section
-          class={`flex flex-col ${
+          class={`flex min-h-0 flex-col overflow-hidden ${
             activeTab === 'preview' ? 'flex' : 'hidden lg:flex'
           }`}
           style={{ backgroundColor: 'var(--tg-chat-bg)' }}
@@ -580,7 +708,7 @@ export function App() {
       {/* Fallback Publish Button (visible in desktop browser preview or when MainButton isn't shown) */}
       {!inTelegram && (
         <div
-          class="sticky bottom-0 border-t px-4 py-3"
+          class="shrink-0 border-t px-4 py-3"
           style={{
             backgroundColor: 'var(--tg-bg)',
             borderColor: 'var(--tg-border)',

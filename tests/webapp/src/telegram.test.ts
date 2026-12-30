@@ -3,8 +3,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   applyTelegramTheme,
   getInitialDraftId,
+  getInitialPrefillText,
   getTelegramInitData,
+  isInlineLaunchMode,
   isInsideTelegram,
+  shareHybridInlineResult,
   triggerHaptic,
 } from '../../../webapp/src/telegram';
 
@@ -80,5 +83,39 @@ describe('webapp/src/telegram.ts', () => {
     expect(impactOccurred).toHaveBeenCalledWith('light');
     expect(notificationOccurred).toHaveBeenCalledWith('success');
     expect(selectionChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it('supports Hybrid Inline launch detection, text prefill, shareMessage, and switchInlineQuery fallback', async () => {
+    window.history.replaceState({}, '', '/?inline=1&text=Hello%20World');
+    expect(isInlineLaunchMode()).toBe(true);
+    expect(getInitialPrefillText()).toBe('Hello World');
+
+    const shareMessage = vi.fn((_id: string, cb?: (sent: boolean) => void) => cb?.(true));
+    const switchInlineQuery = vi.fn();
+
+    window.Telegram = {
+      WebApp: {
+        initData: 'x',
+        shareMessage,
+        switchInlineQuery,
+        ready: vi.fn(),
+        expand: vi.fn(),
+        close: vi.fn(),
+        onEvent: vi.fn(),
+        offEvent: vi.fn(),
+      },
+    };
+
+    expect(await shareHybridInlineResult('prep_1', 'draft:abc12345')).toBe('shared');
+    expect(shareMessage).toHaveBeenCalledWith('prep_1', expect.any(Function));
+
+    // When preparedMessageId is null, falls back to switchInlineQuery("draft:<id>")
+    expect(await shareHybridInlineResult(null, 'draft:abc12345')).toBe('switched');
+    expect(switchInlineQuery).toHaveBeenCalledWith('draft:abc12345', [
+      'users',
+      'groups',
+      'channels',
+      'bots',
+    ]);
   });
 });

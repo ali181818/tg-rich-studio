@@ -240,7 +240,7 @@ export async function handleTelegramUpdate(
   requestOrigin?: string,
 ): Promise<void> {
   if (update.inline_query) {
-    await handleInlineQuery(env, client, update.inline_query);
+    await handleInlineQuery(env, client, update.inline_query, requestOrigin);
     return;
   }
 

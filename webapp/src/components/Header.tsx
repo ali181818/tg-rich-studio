@@ -121,7 +121,7 @@ export function Header({
   return (
     <header
       ref={headerRef}
-      class="sticky top-0 z-30 border-b px-3 py-2.5 backdrop-blur-md"
+      class="sticky top-0 z-30 shrink-0 border-b px-3 py-2.5 backdrop-blur-md"
       style={{
         backgroundColor: 'color-mix(in srgb, var(--tg-bg) 94%, transparent)',
         borderColor: 'var(--tg-border)',

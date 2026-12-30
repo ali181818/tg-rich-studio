@@ -2,6 +2,12 @@ import { AI_MODELS } from '../ai/models';
 import type { InlineKeyboardButton, InlineKeyboardMarkup } from '../telegram/types';
 import type { Env, ProcessingMode } from '../types';
 
+export interface WebAppUrlOptions {
+  draftId?: string;
+  inlineMode?: boolean;
+  prefillText?: string;
+}
+
 /**
  * Resolves the HTTPS URL for the Telegram Mini App.
  * Telegram requires HTTPS URLs for `web_app` buttons.
@@ -9,7 +15,7 @@ import type { Env, ProcessingMode } from '../types';
 export function resolveWebAppUrl(
   env: Pick<Env, 'WEBAPP_URL'>,
   requestOrigin?: string,
-  draftId?: string,
+  draftIdOrOptions?: string | WebAppUrlOptions,
 ): string | null {
   const configured = env.WEBAPP_URL?.trim();
   const base = configured || requestOrigin?.trim() || '';
@@ -17,10 +23,21 @@ export function resolveWebAppUrl(
     return null;
   }
 
+  const opts: WebAppUrlOptions =
+    typeof draftIdOrOptions === 'string'
+      ? { draftId: draftIdOrOptions }
+      : (draftIdOrOptions ?? {});
+
   try {
     const url = new URL(base);
-    if (draftId) {
-      url.searchParams.set('draft', draftId);
+    if (opts.inlineMode) {
+      url.searchParams.set('inline', '1');
+    }
+    if (opts.draftId) {
+      url.searchParams.set('draft', opts.draftId);
+    }
+    if (opts.prefillText && !opts.draftId) {
+      url.searchParams.set('text', opts.prefillText);
     }
     return url.toString();
   } catch {
@@ -158,6 +175,7 @@ export function buildMessageActionKeyboard(
   draftId: string,
   path: 'fast' | 'slow',
   webAppUrl: string | null,
+  supportsInlineQueries = false,
 ): InlineKeyboardMarkup {
   const row: InlineKeyboardButton[] = [];
 
@@ -174,14 +192,24 @@ export function buildMessageActionKeyboard(
   });
 
   const rows: InlineKeyboardButton[][] = [row];
+  const secondaryRow: InlineKeyboardButton[] = [];
+
+  if (supportsInlineQueries) {
+    secondaryRow.push({
+      text: '📤 Share Inline',
+      switch_inline_query: `draft:${draftId}`,
+    });
+  }
 
   if (path === 'slow') {
-    rows.push([
-      {
-        text: '⚡ Re-parse Fast Path (0 Neurons)',
-        callback_data: `fast:${draftId}`,
-      },
-    ]);
+    secondaryRow.push({
+      text: '⚡ Fast Re-parse (0 N)',
+      callback_data: `fast:${draftId}`,
+    });
+  }
+
+  if (secondaryRow.length > 0) {
+    rows.push(secondaryRow);
   }
 
   return { inline_keyboard: rows };

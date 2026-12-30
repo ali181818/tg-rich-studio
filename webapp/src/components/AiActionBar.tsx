@@ -26,7 +26,7 @@ export function AiActionBar({
 }: AiActionBarProps) {
   return (
     <div
-      class="border-b px-3 py-2"
+      class="shrink-0 border-b px-3 py-2"
       style={{
         backgroundColor: 'var(--tg-bg)',
         borderColor: 'var(--tg-border)',

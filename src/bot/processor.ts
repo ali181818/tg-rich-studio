@@ -7,6 +7,7 @@ import {
   sanitizeRichHtml,
 } from '../parsers/fastPath';
 import { getUserPreferences, saveDraft } from '../storage/kv';
+import { getBootstrapState } from '../telegram/bootstrap';
 import type { TelegramClient } from '../telegram/client';
 import type { TelegramChat } from '../telegram/types';
 import type { Env } from '../types';
@@ -38,7 +39,11 @@ export async function processAndReplyContent(
   const trimmed = params.text.trim();
   if (!trimmed) return;
 
-  const prefs = await getUserPreferences(env, params.userId);
+  const [prefs, bootstrapState] = await Promise.all([
+    getUserPreferences(env, params.userId),
+    getBootstrapState(env.KV),
+  ]);
+  const supportsInline = Boolean(bootstrapState?.supportsInlineQueries);
 
   let selectedPath: 'fast' | 'slow';
   if (params.forcePath) {
@@ -65,7 +70,12 @@ export async function processAndReplyContent(
     });
 
     const studioUrl = resolveWebAppUrl(env, params.requestOrigin, draft.id);
-    const replyMarkup = buildMessageActionKeyboard(draft.id, 'fast', studioUrl);
+    const replyMarkup = buildMessageActionKeyboard(
+      draft.id,
+      'fast',
+      studioUrl,
+      supportsInline,
+    );
 
     await client.sendRichMessageWithFallback({
       chat_id: params.chatId,
@@ -152,7 +162,12 @@ export async function processAndReplyContent(
     });
 
     const studioUrl = resolveWebAppUrl(env, params.requestOrigin, draft.id);
-    const replyMarkup = buildMessageActionKeyboard(draft.id, 'slow', studioUrl);
+    const replyMarkup = buildMessageActionKeyboard(
+      draft.id,
+      'slow',
+      studioUrl,
+      supportsInline,
+    );
 
     await client.sendRichMessageWithFallback({
       chat_id: params.chatId,

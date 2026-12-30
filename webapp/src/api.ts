@@ -70,6 +70,15 @@ export interface SendMessageResponse {
   validation: RichValidationStats;
 }
 
+export interface PrepareInlineResponse {
+  ok: true;
+  draftId: string;
+  inlineQuery: string;
+  preparedMessageId: string | null;
+  usedFallback: boolean;
+  validation: RichValidationStats;
+}
+
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
@@ -151,6 +160,17 @@ export const studioApi = {
     attachStudioButton?: boolean;
   }): Promise<SendMessageResponse> {
     return apiFetch<SendMessageResponse>('/api/send', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    });
+  },
+
+  prepareInlineShare(params: {
+    text: string;
+    html: string;
+    direction: 'auto' | 'rtl' | 'ltr';
+  }): Promise<PrepareInlineResponse> {
+    return apiFetch<PrepareInlineResponse>('/api/inline/prepare', {
       method: 'POST',
       body: JSON.stringify(params),
     });

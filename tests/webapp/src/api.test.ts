@@ -75,4 +75,30 @@ describe('webapp/src/api.ts', () => {
     const err = new ApiError(401, 'UNAUTHORIZED', 'Missing initData');
     expect(err.status).toBe(401);
   });
+
+  it('calls POST /api/inline/prepare for hybrid >256-char inline sharing', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          draftId: 'abc12345',
+          inlineQuery: 'draft:abc12345',
+          preparedMessageId: 'prep_99',
+          usedFallback: false,
+        }),
+        { status: 200 },
+      ),
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const res = await studioApi.prepareInlineShare({
+      text: '# Long RichMessage',
+      html: '<h1>Long RichMessage</h1>',
+      direction: 'auto',
+    });
+
+    expect(fetchMock.mock.calls[0]![0]).toBe('/api/inline/prepare');
+    expect(res.inlineQuery).toBe('draft:abc12345');
+    expect(res.preparedMessageId).toBe('prep_99');
+  });
 });

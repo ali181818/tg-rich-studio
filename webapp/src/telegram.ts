@@ -70,6 +70,11 @@ export interface TelegramWebAppSdk {
   offEvent(eventType: string, cb: () => void): void;
   setHeaderColor?(color: string): void;
   setBackgroundColor?(color: string): void;
+  switchInlineQuery?(
+    query: string,
+    choose_chat_types?: Array<'users' | 'bots' | 'groups' | 'channels'>,
+  ): void;
+  shareMessage?(msgId: string, callback?: (sent: boolean) => void): void;
 }
 
 declare global {
@@ -103,6 +108,63 @@ export function getInitialDraftId(): string | null {
     return startParam.slice(6);
   }
   return null;
+}
+
+export function isInlineLaunchMode(): boolean {
+  const params = new URLSearchParams(window.location.search);
+  return params.get('inline') === '1';
+}
+
+export function getInitialPrefillText(): string | null {
+  const params = new URLSearchParams(window.location.search);
+  const text = params.get('text');
+  return text && text.trim() ? text : null;
+}
+
+/**
+ * Shares a full (up to 32,768-char) RichMessage prepared on the backend into any chat:
+ * 1. Prefers Telegram's native `shareMessage(preparedMessageId)` (1-tap chat picker).
+ * 2. Falls back seamlessly to `switchInlineQuery("draft:<id>")` (only 14 chars — bypasses 256-char limit).
+ */
+export function shareHybridInlineResult(
+  preparedMessageId: string | null,
+  inlineQuery: string,
+): Promise<'shared' | 'switched' | 'cancelled' | 'unsupported'> {
+  const tg = getTelegramWebApp();
+  if (!tg) return Promise.resolve('unsupported');
+
+  if (preparedMessageId && typeof tg.shareMessage === 'function') {
+    return new Promise((resolve) => {
+      try {
+        tg.shareMessage!(preparedMessageId, (sent) => {
+          resolve(sent ? 'shared' : 'cancelled');
+        });
+      } catch {
+        if (typeof tg.switchInlineQuery === 'function') {
+          tg.switchInlineQuery(inlineQuery, [
+            'users',
+            'groups',
+            'channels',
+            'bots',
+          ]);
+          resolve('switched');
+        } else {
+          resolve('unsupported');
+        }
+      }
+    });
+  }
+
+  if (typeof tg.switchInlineQuery === 'function') {
+    try {
+      tg.switchInlineQuery(inlineQuery, ['users', 'groups', 'channels', 'bots']);
+      return Promise.resolve('switched');
+    } catch {
+      return Promise.resolve('unsupported');
+    }
+  }
+
+  return Promise.resolve('unsupported');
 }
 
 export function applyTelegramTheme(forcedScheme?: 'light' | 'dark'): 'light' | 'dark' {

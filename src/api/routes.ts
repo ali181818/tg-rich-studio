@@ -6,6 +6,8 @@ import { isPublicMode, requireWebAppAuth, resolveSecret } from '../middleware/au
 import {
   detectRtl,
   parseMarkdownToRichMessage,
+  richHtmlToLegacyTelegramHtml,
+  richHtmlToPlainText,
   sanitizeRichHtml,
   validateRichHtml,
 } from '../parsers/fastPath';
@@ -338,4 +340,137 @@ apiRoutes.post('/send', async (c) => {
       502,
     );
   }
+});
+
+/**
+ * POST /api/inline/prepare
+ * Hybrid Inline + Mini App bridge for content exceeding Telegram's 256-character inline query limit.
+ * Persists the full up-to-32,768-char RichMessage in KV (referenced by a 14-char `draft:<id>` token)
+ * and registers a native PreparedInlineMessage (`savePreparedInlineMessage`) for 1-tap `shareMessage`.
+ */
+apiRoutes.post('/inline/prepare', async (c) => {
+  const user = c.get('telegramUser');
+  const body = (await c.req.json().catch(() => null)) as {
+    text?: string;
+    html?: string;
+    direction?: 'auto' | 'rtl' | 'ltr';
+  } | null;
+
+  if (!body || (!body.text?.trim() && !body.html?.trim())) {
+    return c.json({ error: 'Cannot share an empty RichMessage.' }, 400);
+  }
+
+  const direction = VALID_DIRECTIONS.has(body.direction ?? '')
+    ? (body.direction as 'auto' | 'rtl' | 'ltr')
+    : 'auto';
+
+  let richHtml: string;
+  let isRtl: boolean;
+  let validation;
+
+  if (body.html && body.html.trim()) {
+    richHtml = sanitizeRichHtml(body.html);
+    isRtl =
+      direction === 'rtl'
+        ? true
+        : direction === 'ltr'
+          ? false
+          : detectRtl(richHtml);
+    validation = validateRichHtml(richHtml);
+  } else {
+    const parsed = parseMarkdownToRichMessage(body.text ?? '', { direction });
+    richHtml = parsed.html;
+    isRtl = parsed.isRtl;
+    validation = parsed.validation;
+  }
+
+  if (!validation.valid) {
+    return c.json(
+      {
+        error: validation.errors.join(' '),
+        validation,
+      },
+      400,
+    );
+  }
+
+  const sourceText = body.text?.trim() || richHtml;
+  const draft = await saveDraft(c.env, {
+    userId: user.id,
+    sourceText,
+    richHtml,
+    isRtl,
+    path: 'fast',
+  });
+
+  const inlineQuery = `draft:${draft.id}`;
+  const plainPreview = richHtmlToPlainText(richHtml).slice(0, 120);
+  const title =
+    plainPreview.split('\n')[0]?.slice(0, 60) || 'RichMessage Studio';
+
+  let preparedMessageId: string | null = null;
+  let usedFallback = false;
+
+  const botToken = await resolveSecret(c.env.BOT_TOKEN);
+  if (botToken) {
+    const client = new TelegramClient(botToken);
+    try {
+      const prepared = await client.savePreparedInlineMessage({
+        user_id: user.id,
+        result: {
+          type: 'article',
+          id: `prep_${draft.id}`,
+          title,
+          description: plainPreview || 'RichMessage from Studio',
+          input_message_content: {
+            rich_message: {
+              html: richHtml,
+              ...(isRtl ? { is_rtl: true } : {}),
+            },
+          },
+        },
+        allow_user_chats: true,
+        allow_bot_chats: true,
+        allow_group_chats: true,
+        allow_channel_chats: true,
+      });
+      preparedMessageId = prepared.id;
+    } catch {
+      // Fallback to legacy HTML inside savePreparedInlineMessage before falling back to switchInlineQuery
+      try {
+        const legacyHtml = richHtmlToLegacyTelegramHtml(richHtml).slice(0, 4096);
+        const preparedLegacy = await client.savePreparedInlineMessage({
+          user_id: user.id,
+          result: {
+            type: 'article',
+            id: `prepl_${draft.id}`,
+            title,
+            description: plainPreview || 'Formatted message from Studio',
+            input_message_content: {
+              message_text: legacyHtml || plainPreview || title,
+              parse_mode: 'HTML',
+            },
+          },
+          allow_user_chats: true,
+          allow_bot_chats: true,
+          allow_group_chats: true,
+          allow_channel_chats: true,
+        });
+        preparedMessageId = preparedLegacy.id;
+        usedFallback = true;
+      } catch {
+        // Client will seamlessly fall back to `switchInlineQuery("draft:<id>")`
+        preparedMessageId = null;
+      }
+    }
+  }
+
+  return c.json({
+    ok: true,
+    draftId: draft.id,
+    inlineQuery,
+    preparedMessageId,
+    usedFallback,
+    validation,
+  });
 });

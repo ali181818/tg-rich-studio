@@ -14,6 +14,8 @@ import type {
   EditMessageTextParams,
   InlineKeyboardMarkup,
   InputRichMessage,
+  PreparedInlineMessage,
+  SavePreparedInlineMessageParams,
   SendMessageParams,
   SendRichMessageDraftParams,
   SendRichMessageParams,
@@ -171,6 +173,15 @@ export class TelegramClient {
   async answerInlineQuery(params: AnswerInlineQueryParams): Promise<boolean> {
     return this.request<boolean>(
       'answerInlineQuery',
+      params as unknown as Record<string, unknown>,
+    );
+  }
+
+  async savePreparedInlineMessage(
+    params: SavePreparedInlineMessageParams,
+  ): Promise<PreparedInlineMessage> {
+    return this.request<PreparedInlineMessage>(
+      'savePreparedInlineMessage',
       params as unknown as Record<string, unknown>,
     );
   }

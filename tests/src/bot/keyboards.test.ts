@@ -10,10 +10,16 @@ import {
 } from '../../../src/bot/keyboards';
 
 describe('src/bot/keyboards.ts', () => {
-  it('resolves HTTPS Mini App URLs with optional draft query param and rejects non-HTTPS URLs', () => {
+  it('resolves HTTPS Mini App URLs with optional draft, inline, and prefill params', () => {
     expect(
       resolveWebAppUrl({ WEBAPP_URL: 'https://bot.workers.dev' }, undefined, 'abc123'),
     ).toBe('https://bot.workers.dev/?draft=abc123');
+    expect(
+      resolveWebAppUrl({ WEBAPP_URL: 'https://bot.workers.dev' }, undefined, {
+        inlineMode: true,
+        prefillText: 'hello',
+      }),
+    ).toBe('https://bot.workers.dev/?inline=1&text=hello');
     expect(resolveWebAppUrl({ WEBAPP_URL: '' }, 'https://origin.workers.dev')).toBe(
       'https://origin.workers.dev/',
     );

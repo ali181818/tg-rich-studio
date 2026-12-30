@@ -343,6 +343,7 @@ export async function buildFastGuideRichHtml(env: Env): Promise<string> {
     '<ul>',
     '<li><b>Automatic RTL/LTR:</b> Persian, Arabic, and Hebrew texts are automatically detected and right-aligned even when mixed with English technical terms or code blocks.</li>',
     '<li><b>Limits Checked Automatically:</b> Up to <code>32,768</code> characters, <code>500</code> structural blocks, <code>20</code> table columns (wider tables are safely trimmed), and <code>16</code> nesting levels.</li>',
+    '<li><b>Long Messages (&gt;256 chars) in Inline Mode:</b> Telegram caps inline queries at 256 characters. Tap the <b>Studio button</b> above inline results to compose up to <b>32,768 characters</b> (with AI &amp; tables) and insert it directly into any chat!</li>',
     '<li><b>Strict Safety Fallback:</b> If a client rejects RichMessage formatting, the bot automatically delivers clean standard Telegram HTML instead of failing.</li>',
     '</ul>',
     '</details>',

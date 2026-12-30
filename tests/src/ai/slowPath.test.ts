@@ -133,4 +133,30 @@ describe('src/ai/slowPath.ts', () => {
     expect(res.html).toContain('<h1>Recovered</h1>');
     expect(res.validation.warnings.length).toBeGreaterThan(0);
   });
+
+  it('preserves `this` binding on env.AI.run (private #options field safe in workerd)', async () => {
+    class WorkerdLikeAi {
+      #options: unknown = null;
+      async run(_model: string, input: Record<string, unknown>) {
+        // Throws `Cannot set properties of undefined (setting '#options')` if unbound
+        this.#options = input;
+        return {
+          response: `<h1>Bound</h1><p>${this.#options ? 'OK' : 'FAIL'}</p>`,
+        };
+      }
+    }
+
+    const kv = createMemoryKv();
+    const env = {
+      AI: new WorkerdLikeAi() as unknown as Ai,
+      KV: kv,
+    } as Env;
+
+    const res = await runSlowPath(env, 'hello world', {
+      modelId: '@cf/google/gemma-4-26b-a4b-it',
+      action: 'structure',
+    });
+
+    expect(res.html).toBe('<h1>Bound</h1><p>OK</p>');
+  });
 });

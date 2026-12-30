@@ -225,12 +225,33 @@ export interface AnswerCallbackQueryParams {
   cache_time?: number;
 }
 
+export interface InlineQueryResultsButton {
+  text: string;
+  web_app?: WebAppInfo;
+  start_parameter?: string;
+}
+
 export interface AnswerInlineQueryParams {
   inline_query_id: string;
   results: InlineQueryResultArticle[];
   cache_time?: number;
   is_personal?: boolean;
   next_offset?: string;
+  button?: InlineQueryResultsButton;
+}
+
+export interface PreparedInlineMessage {
+  id: string;
+  expiration_date: number;
+}
+
+export interface SavePreparedInlineMessageParams {
+  user_id: number;
+  result: InlineQueryResultArticle;
+  allow_user_chats?: boolean;
+  allow_bot_chats?: boolean;
+  allow_group_chats?: boolean;
+  allow_channel_chats?: boolean;
 }
 
 export interface TelegramFile {

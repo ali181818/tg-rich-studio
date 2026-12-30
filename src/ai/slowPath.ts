@@ -310,6 +310,20 @@ async function consumeWorkersAiStream(
   return { text: accumulated, promptTokens, completionTokens, actualNeurons };
 }
 
+async function callWorkersAi(
+  ai: Ai,
+  modelId: string,
+  inputs: Record<string, unknown>,
+): Promise<unknown> {
+  // Always invoke `.run()` as a bound method on `env.AI` — detaching `env.AI.run`
+  // loses `this` and triggers `Cannot set properties of undefined (setting '#options')` in workerd.
+  return (
+    ai as unknown as {
+      run(model: string, input: Record<string, unknown>): Promise<unknown>;
+    }
+  ).run(modelId, inputs);
+}
+
 async function invokeModelOnce(
   env: Env,
   modelId: string,
@@ -321,12 +335,7 @@ async function invokeModelOnce(
     onStreamChunk?: (partialText: string) => Promise<void> | void;
   },
 ): Promise<ExtractedAiResponse> {
-  const aiRun = env.AI.run as (
-    model: string,
-    inputs: Record<string, unknown>,
-  ) => Promise<unknown>;
-
-  const rawResult = await aiRun(modelId, {
+  const rawResult = await callWorkersAi(env.AI, modelId, {
     messages,
     max_tokens: options.maxTokens,
     temperature: options.temperature,
@@ -392,11 +401,9 @@ export async function runSlowPath(
   // Stage 3: If primary threw (e.g. parameter mismatch), retry once with minimal `{ messages }`
   if (lastError && !cleanModelOutput(extracted.text)) {
     try {
-      const aiRun = env.AI.run as (
-        model: string,
-        inputs: Record<string, unknown>,
-      ) => Promise<unknown>;
-      const rawMinimal = await aiRun(primaryModel.id, { messages });
+      const rawMinimal = await callWorkersAi(env.AI, primaryModel.id, {
+        messages,
+      });
       extracted = extractNonStreamResponse(rawMinimal);
       if (cleanModelOutput(extracted.text)) {
         lastError = null;
